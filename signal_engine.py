@@ -1,0 +1,179 @@
+"""
+signal_engine.py
+=================
+المنسّق (orchestrator) الذي يربط كل الطبقات معًا:
+  1) scan_symbol_for_new_setup(): يبحث عن Sweep -> Displacement -> Fresh FVG جديدة على رمز واحد.
+  2) check_hard_gates(): يتحقق من الشروط الإلزامية الثمانية (NO TRADE إذا فشل أي منها).
+  3) build_signal(): يبني إشارة الشراء النهائية (SL/TP/Net RR/EV/Score) بعد تفعيل الدخول.
+"""
+
+from __future__ import annotations
+from config import Config
+from indicators import atr
+from liquidity_sweep import find_liquidity_sweep
+from displacement import find_displacement
+from fvg import find_fresh_fvg
+from risk_engine import find_opposing_liquidity, compute_net_rr, compute_expected_value
+from scoring import (
+    compute_quality_score,
+    score_market_regime,
+    score_htf_trend,
+    score_liquidity_sweep,
+    score_displacement,
+    score_fvg_quality,
+    score_volume,
+    score_momentum,
+    score_execution_quality,
+)
+
+
+def scan_symbol_for_new_setup(df_15m) -> dict | None:
+    """
+    يبحث عن setup جديد (sweep + displacement + fresh FVG) بدون النظر بعد إلى
+    شروط السوق العامة/جودة الأصل (تلك تُفحص كـ hard gates بشكل منفصل).
+    """
+    atr14 = atr(df_15m, 14)
+
+    sweep = find_liquidity_sweep(df_15m, atr14)
+    if not sweep:
+        return None
+
+    displacement = find_displacement(df_15m, sweep["sweep_idx"], atr14)
+    if not displacement:
+        return None
+
+    fvg = find_fresh_fvg(df_15m, displacement["displacement_idx"])
+    if not fvg or not fvg["fresh"]:
+        return None
+
+    atr_val = float(atr14.iloc[displacement["displacement_idx"]])
+
+    return {
+        "sweep": sweep,
+        "displacement": displacement,
+        "fvg": fvg,
+        "atr_val": atr_val,
+        "atr_series": atr14,
+    }
+
+
+def check_hard_gates(
+    regime: dict,
+    htf_bias: dict,
+    asset_quality: dict,
+    sweep: dict | None,
+    displacement: dict | None,
+    fvg: dict | None,
+    net_rr: float | None,
+) -> dict:
+    gates = {
+        "no_btc_shock": not regime.get("shock", True),
+        "market_regime_acceptable": bool(regime.get("trend_ok")) and bool(regime.get("vol_regime_ok")),
+        "asset_liquid_enough": bool(asset_quality.get("passed")),
+        "htf_bullish_structure": bool(htf_bias.get("trend_ok")),
+        "valid_liquidity_sweep": (
+            sweep is not None 
+            and sweep["penetration_atr"] >= 0.25 
+            and (sweep["sweep_idx"] - sweep["swing_idx"]) <= 8
+        ),
+        "valid_displacement": displacement is not None,
+        "fresh_fvg": bool(fvg and fvg.get("fresh")),
+        "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_NET_RR),
+    }
+    return {"passed": all(gates.values()), "gates": gates}
+
+
+def build_signal(
+    symbol: str,
+    entry: float,
+    sl: float,
+    atr_val: float,
+    df_4h_htf,
+    regime: dict,
+    breadth: dict,
+    htf_bias: dict,
+    asset_quality: dict,
+    rvol_val: float | None,
+    sweep: dict,
+    displacement: dict,
+    fvg: dict,
+    confirmation: dict | None,
+) -> dict:
+    """
+    يبني الإشارة النهائية بعد تفعيل الدخول (retracement تحقق). يُرجع dict يحتوي دومًا
+    "rejected": True/False. عند True يوضح السبب (hard gate فاشل / EV سلبي / score ضعيف).
+    """
+    risk = entry - sl
+    if risk <= 0:
+        return {"rejected": True, "reason": "invalid_risk_non_positive"}
+
+    tp2 = find_opposing_liquidity(df_4h_htf, entry)
+    if tp2 is None:
+        return {"rejected": True, "reason": "no_opposing_liquidity_target"}
+
+    net_rr = compute_net_rr(
+        entry=entry,
+        sl=sl,
+        tp=tp2,
+        spread_pct=asset_quality.get("spread_pct", 0.0),
+        execution_impact_pct=asset_quality.get("impact_pct", 0.0),
+    )
+
+    hard = check_hard_gates(regime, htf_bias, asset_quality, sweep, displacement, fvg, net_rr)
+    if not hard["passed"]:
+        return {"rejected": True, "reason": "hard_gate_failed", "hard_gates": hard, "net_rr": net_rr}
+
+    ev = compute_expected_value()
+    if Config.REQUIRE_POSITIVE_EV and ev <= 0:
+        return {"rejected": True, "reason": "non_positive_expected_value", "ev": ev}
+
+    components = {
+        "market_regime": score_market_regime(regime, breadth),
+        "htf_trend": score_htf_trend(htf_bias),
+        "liquidity_sweep": score_liquidity_sweep(sweep),
+        "displacement": score_displacement(displacement),
+        "fvg_quality": score_fvg_quality(fvg, atr_val),
+        "volume": score_volume(rvol_val),
+        "momentum": (
+            score_momentum(
+                confirmation.get("rsi_rising", False),
+                confirmation.get("rsi_value"),
+                confirmation.get("ema_fast_gt_slow", False),
+            )
+            if confirmation
+            else 0.0
+        ),
+        "execution_quality": score_execution_quality(
+            asset_quality.get("spread_pct", 0.0), asset_quality.get("impact_pct", 0.0)
+        ),
+    }
+    score = compute_quality_score(components)
+
+    if score["total"] < Config.SCORE_INVALID_MAX:
+        return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr}
+
+    tp1 = entry + Config.TP1_R_MULTIPLE * risk
+
+    return {
+        "rejected": False,
+        "symbol": symbol,
+        "entry": entry,
+        "sl": sl,
+        "tp1": tp1,
+        "tp1_close_pct": Config.TP1_CLOSE_PCT,
+        "tp2": tp2,
+        "net_rr": net_rr,
+        "ev": ev,
+        "score": score["total"],
+        "rating": score["rating"],
+        "score_breakdown": score["breakdown"],
+        "sweep_penetration_atr": sweep["penetration_atr"],
+        "displacement_body_atr": displacement["body_atr_ratio"],
+        "rvol": rvol_val,
+        "btc_regime_status": (
+            "SHOCK" if regime.get("shock")
+            else ("OK" if regime.get("trend_ok") and regime.get("vol_regime_ok") else "NOT_ACCEPTABLE")
+        ),
+        "breadth_pct": breadth.get("breadth_pct", 0.0),
+        "hard_gates": hard,
+    }

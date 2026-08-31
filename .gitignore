@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+env/
+.env
+*.env
+
+# IDE
+.vscode/
+.idea/
+
+# Bot specific
+bot_state.json
+*.tmp
+
+# OS
+.DS_Store
+Thumbs.db

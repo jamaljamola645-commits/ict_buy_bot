@@ -1,0 +1,180 @@
+"""
+config.py
+=========
+كل معاملات الاستراتيجية في مكان واحد.
+
+مهم جدًا: القيم أدناه (0.10 ATR، 1.5 RVOL، 45-68 RSI، 1.8R ... الخ) هي
+"initial hypotheses" كما وصفها النص الأصلي للاستراتيجية، وليست قيمًا مثبتة.
+يجب معايرتها لاحقًا عبر Backtest / Walk-Forward / Ablation Test قبل تشغيل
+البوت بأموال حقيقية. لا تعتبر هذا البوت "مضمون الربح".
+"""
+
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+class Config:
+    # ------------------------------------------------------------------
+    # Telegram / Exchange credentials
+    # ------------------------------------------------------------------
+    TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+    BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "")       # اختياري لقراءة بيانات السوق فقط
+    BINANCE_API_SECRET = os.getenv("BINANCE_API_SECRET", "")
+
+    STATE_FILE = os.getenv("STATE_FILE", "bot_state.json")
+    SCAN_INTERVAL_SECONDS = int(os.getenv("SCAN_INTERVAL_SECONDS", "60"))
+
+    # ------------------------------------------------------------------
+    # 0) BTC Market Regime (1H)
+    # ------------------------------------------------------------------
+    BTC_SYMBOL = "BTC/USDT"
+    BTC_EMA_FAST = 50
+    BTC_EMA_SLOW = 200
+    BTC_RSI_PERIOD = 14
+    BTC_RSI_MIN = 40
+    BTC_1H_CANDLES = 400          # يكفي لحساب EMA200 + نافذة التقلب
+
+    # Volatility regime: percentile of ATR14/Close على آخر N يوم (1H bars)
+    VOL_LOOKBACK_DAYS = 30
+    VOL_PCTL_LOW = 20
+    VOL_PCTL_HIGH = 85
+
+    # Shock detection
+    SHOCK_RETURN_ATR_MULT = 2.5      # |return 1H| > 2.5 × (ATR14/Close)
+    SHOCK_RANGE_MULT = 2.5           # range 1H > 2.5 × median range
+    SHOCK_RANGE_LOOKBACK = 48        # آخر 48 شمعة 1H لحساب median range
+    SHOCK_VOL_LOOKBACK = 48
+    SHOCK_VOL_ZSCORE_MIN = 2.0
+    SHOCK_DOWN_DISPLACEMENT_ATR_MULT = 0.6   # شمعة هابطة كبيرة (نفس معيار الـdisplacement لكن هبوطي)
+    SHOCK_BREADTH_DROP_PP = 10.0     # هبوط breadth بأكثر من 10 نقطة مئوية خلال نافذة قصيرة = تدهور
+
+    # ------------------------------------------------------------------
+    # 1) Market Breadth
+    # ------------------------------------------------------------------
+    BREADTH_EMA_PERIOD = 200          # % من الأصول فوق EMA200 على 4H
+    BREADTH_STRONG_MIN = 55.0         # Breadth >= 55% -> سوق قوي
+    BREADTH_WEAK_MIN = 40.0           # Breadth < 40% -> سوق ضعيف (لا تداول)
+    # بين 40 و55: يسمح فقط بأعلى جودة setups (score >= STRONG)
+
+    # ------------------------------------------------------------------
+    # 2) Asset Quality
+    # ------------------------------------------------------------------
+    MIN_QUOTE_VOLUME_24H = 10_000_000     # $10M
+    MAX_SPREAD_PCT = 0.10                 # %
+    MIN_VOLUME_PERCENTILE = 30
+    MAX_EXECUTION_IMPACT_PCT = 0.15       # % (حسب حجم الصفقة المخطط)
+    PLANNED_TRADE_USDT = float(os.getenv("PLANNED_TRADE_USDT", "200"))
+    BLACKLIST = set()                     # عملات محظورة يدويًا
+    MIN_LISTING_AGE_DAYS = 30             # لتجنب "newly listed"
+    ASSET_VOLUME_HISTORY_DAYS = 30        # لحساب percentile الحجم اليومي
+
+    # ------------------------------------------------------------------
+    # 3) 4H HTF Bias
+    # ------------------------------------------------------------------
+    HTF_EMA_FAST = 50
+    HTF_EMA_SLOW = 200
+    HTF_RSI_PERIOD = 14
+    HTF_RSI_MIN = 45
+    HTF_RSI_MAX = 68
+    HTF_4H_CANDLES = 300
+
+    # ------------------------------------------------------------------
+    # 4) Liquidity Sweep (15M)
+    # ------------------------------------------------------------------
+    SWEEP_SWING_LOOKBACK = 20         # 20-30 شمعة للبحث عن Swing Low
+    SWEEP_SWING_LEFT = 3
+    SWEEP_SWING_RIGHT = 3
+    SWEEP_MIN_ATR = 0.25
+    SWEEP_MAX_ATR = 1.0               # حد بنيوي أولي (يُضبط بالـbacktest)
+    SWEEP_RECENCY_CANDLES = 6      # لا نقبل sweep قديم أكثر من هذا العدد من الشموع
+
+    # ------------------------------------------------------------------
+    # 5) Displacement
+    # ------------------------------------------------------------------
+    DISPLACEMENT_MAX_CANDLES = 3      # 1-3 شموع بعد الـsweep
+    DISPLACEMENT_MIN_BODY_ATR = 0.60
+    MINOR_SWING_LOOKBACK = 12         # نافذة محلية قصيرة (الساق النازلة قبل الـsweep مباشرة)
+
+    # ------------------------------------------------------------------
+    # 6) Volume Confirmation (Adaptive RVOL)
+    # ------------------------------------------------------------------
+    RVOL_MIN = 1.5
+    RVOL_STRONG = 2.0
+    RVOL_LOOKBACK_DAYS = 20
+    BAR_MINUTES_15M = 15
+
+    # ------------------------------------------------------------------
+    # 8) Entry (FVG retracement)
+    # ------------------------------------------------------------------
+    ENTRY_FVG_RATIO = 0.50            # 50% من الـFVG (قابل للمقارنة لاحقًا مع 25%/75%)
+    SETUP_EXPIRY_CANDLES = 7          # 6-8 شموع بدون retracement -> expired
+    CANCEL_ON_FULL_CLOSE_BELOW_FVG = True
+    CANCEL_ON_SWEEP_LOW_INVALIDATED = True
+
+    # ------------------------------------------------------------------
+    # 9) Final (momentum) confirmation
+    # ------------------------------------------------------------------
+    CONFIRM_RSI_MIN = 40
+    CONFIRM_RSI_MUST_RISE = True
+    CONFIRM_EMA_FAST = 9
+    CONFIRM_EMA_SLOW = 21
+    # وفق النص الأصلي: هذه شروط "quality confirmation" وليست hard gate.
+    # اجعلها True إذا أردت اعتبارها بوابة إلزامية أيضًا.
+    REQUIRE_MOMENTUM_CONFIRMATION_HARD = False
+
+    # ------------------------------------------------------------------
+    # 10) Stop Loss
+    # ------------------------------------------------------------------
+    SL_BUFFER_ATR_MULT = 0.10
+
+    # ------------------------------------------------------------------
+    # 11) Profit Target / Net RR
+    # ------------------------------------------------------------------
+    OPPOSING_LIQUIDITY_LOOKBACK = 80   # عدد الشموع (4H) للبحث عن أقرب مقاومة/سيولة معاكسة
+    TAKER_FEE_PCT = 0.10               # % لكل جهة (رسوم Binance الافتراضية بدون خصومات)
+    ESTIMATED_SLIPPAGE_PCT = 0.05      # % تقديري إضافي بخلاف الـspread/impact المحسوبين فعليًا
+    MIN_NET_RR = 1.8
+
+    # ------------------------------------------------------------------
+    # 12) Expected Value (من سجل الأداء التاريخي/الـbacktest)
+    # ------------------------------------------------------------------
+    HIST_WIN_PROBABILITY = 0.42
+    HIST_AVG_WIN_R = 2.0
+    HIST_AVG_LOSS_R = 1.0
+    REQUIRE_POSITIVE_EV = True
+
+    # ------------------------------------------------------------------
+    # 13) Trade Management
+    # ------------------------------------------------------------------
+    TP1_R_MULTIPLE = 1.0
+    TP1_CLOSE_PCT = 35.0               # إغلاق 30-40%، القيمة الوسطى افتراضيًا
+    # خيارات BE: "IMMEDIATE" (فور TP1) / "STRUCTURE_CONFIRM" (غير مُنفّذ بعد،
+    # يتطلب منطق تأكيد بنية إضافي) / "NONE" (بدون نقل SL)
+    BREAKEVEN_MODE = "IMMEDIATE"
+
+    # ------------------------------------------------------------------
+    # 14) Signal Scoring
+    # ------------------------------------------------------------------
+    SCORE_WEIGHTS = {
+        "market_regime": 20,
+        "htf_trend": 20,
+        "liquidity_sweep": 15,
+        "displacement": 15,
+        "fvg_quality": 10,
+        "volume": 10,
+        "momentum": 5,
+        "execution_quality": 5,
+    }
+    SCORE_INVALID_MAX = 55
+    SCORE_WEAK_MAX = 70
+    SCORE_MODERATE_MAX = 80
+    SCORE_STRONG_MAX = 90
+    # >= 90 -> PREMIUM
+
+    # ------------------------------------------------------------------
+    # Signal cooldown (لتجنب تكرار نفس الإشارة على نفس العملة)
+    # ------------------------------------------------------------------
+    SIGNAL_COOLDOWN_MINUTES = 240
