@@ -3,14 +3,20 @@ entry_engine.py
 ================
 الطبقة 8-9: إدارة الـ"Pending Setup" عبر دورات الفحص المتتالية.
 
-بما أن الاستراتيجية تنتظر retracement قد يحدث بعد عدة شموع من اكتشاف الـFVG،
-هذا الملف يوفر:
-  - create_pending_setup(): إنشاء setup جديد بعد اكتشاف sweep+displacement+FVG.
-  - evaluate_pending_setup(): يُستدعى مرة واحدة لكل شمعة 15M جديدة مغلقة، ويقرر:
-        TRIGGER  -> السعر دخل الـFVG عند نسبة الدخول المحددة (وتأكيد الزخم إن كان hard).
-        CANCEL   -> إغلاق شمعة كامل تحت الـFVG، أو انكسار سويعة الـsweep.
-        EXPIRE   -> لم يحدث retracement خلال عدد الشموع المسموح.
-        WAIT     -> لا شيء بعد، استمر بالانتظار.
+تحديث مهم: التفعيل (Trigger) لم يعد يعتمد على RSI/EMA (مؤشرات متأخرة تعتمد
+على متوسطات لأسعار سابقة، فتلتقط بداية الموجة الصاعدة بعد فوات جزء منها).
+بدلًا من ذلك، بمجرد لمس منطقة الدخول (50% من الـFVG)، يُفعَّل الدخول عند
+تحقق أي من شرطي بنية سعر مباشرين (OR وليس AND):
+
+  1) Rejection Wick : ذيل سفلي طويل + إغلاق في الجزء العلوي من الشمعة نفسها
+                       التي لمست منطقة الدخول -- تأكيد فوري بلا أي تأخير.
+  2) Micro MSS       : كسر أعلى قمة محلية جدًا (آخر 3 شموع) -- بداية انعكاس
+                       داخل منطقة الـFVG نفسها.
+
+كلا الشرطين يُفحصان على بيانات 15M نفسها (بدون الحاجة لفريم أدنى إضافي، حفاظًا
+على نفس عدد طلبات الشبكة). RSI/EMA ما زالا يُحسبان ويُمرَّران ضمن confirmation
+لكن فقط كمكوّن تسجيل ثانوي (momentum score في scoring.py) -- لا يدخلان في
+قرار التفعيل إطلاقًا.
 """
 
 from __future__ import annotations
@@ -39,17 +45,89 @@ def create_pending_setup(symbol: str, sweep: dict, fvg: dict, atr_val: float, no
     )
 
 
-def evaluate_pending_setup(setup: PendingSetup, df_15m, rsi14, ema_fast_series, ema_slow_series) -> dict:
+def _detect_rejection_wick(df_15m, idx: int) -> dict:
+    """
+    ذيل سفلي طويل (رفض للسعر) + إغلاق في الجزء العلوي من نفس الشمعة.
+    يُفحص على الشمعة نفسها التي لمست منطقة الدخول -- تأكيد بلا أي تأخير زمني.
+    """
+    o = float(df_15m["open"].iloc[idx])
+    h = float(df_15m["high"].iloc[idx])
+    l = float(df_15m["low"].iloc[idx])
+    c = float(df_15m["close"].iloc[idx])
+
+    candle_range = h - l
+    if candle_range <= 0:
+        return {"confirmed": False, "lower_wick_ratio": 0.0, "close_position": 0.0}
+
+    lower_wick = min(o, c) - l
+    lower_wick_ratio = lower_wick / candle_range
+    close_position = (c - l) / candle_range  # 0 = عند القاع، 1 = عند القمة
+
+    confirmed = (
+        lower_wick_ratio >= Config.REJECTION_WICK_MIN_RATIO
+        and close_position >= Config.REJECTION_CLOSE_POSITION_MIN
+    )
+    return {
+        "confirmed": confirmed,
+        "lower_wick_ratio": lower_wick_ratio,
+        "close_position": close_position,
+    }
+
+
+def _detect_micro_mss(df_15m, idx: int) -> dict:
+    """
+    كسر أعلى قمة محلية جدًا خلال آخر MICRO_MSS_LOOKBACK شمعة (قبل idx، غير
+    شاملة) -- نافذة أصغر بكثير من minor_swing_high المستخدمة في الـdisplacement،
+    لأن المقصود هنا بداية انعكاس محلية داخل منطقة الـFVG نفسها، لا بنية أوسع.
+    """
+    lookback_start = max(0, idx - Config.MICRO_MSS_LOOKBACK)
+    if lookback_start >= idx:
+        return {"confirmed": False, "micro_high": None}
+
+    micro_high = float(df_15m["high"].iloc[lookback_start:idx].max())
+    close = float(df_15m["close"].iloc[idx])
+    confirmed = close > micro_high
+    return {"confirmed": confirmed, "micro_high": micro_high}
+
+
+def _secondary_momentum_snapshot(rsi14, ema_fast_series, ema_slow_series) -> dict:
+    """
+    RSI/EMA -- لأغراض التسجيل الثانوي فقط (score_momentum في scoring.py)،
+    لا تدخل في قرار التفعيل. أي من المدخلات قد تكون None (اختيارية).
+    """
+    rsi_val = None
+    rsi_rising = False
+    if rsi14 is not None and len(rsi14) > 0 and rsi14.iloc[-1] == rsi14.iloc[-1]:
+        rsi_val = float(rsi14.iloc[-1])
+        if len(rsi14) > 1 and rsi14.iloc[-2] == rsi14.iloc[-2]:
+            rsi_rising = rsi_val > float(rsi14.iloc[-2])
+
+    ema_ok = False
+    if ema_fast_series is not None and ema_slow_series is not None:
+        ema_ok = float(ema_fast_series.iloc[-1]) > float(ema_slow_series.iloc[-1])
+
+    return {"rsi_value": rsi_val, "rsi_rising": rsi_rising, "ema_fast_gt_slow": ema_ok}
+
+
+def evaluate_pending_setup(
+    setup: PendingSetup,
+    df_15m,
+    rsi14=None,
+    ema_fast_series=None,
+    ema_slow_series=None,
+) -> dict:
     """
     يُستدعى مرة واحدة لكل شمعة 15M جديدة مغلقة على نفس الرمز.
     يُرجع dict: {"action": "TRIGGER"|"CANCEL"|"EXPIRE"|"WAIT", "reason": str, "confirmation": dict|None}
     """
     last_close = float(df_15m["close"].iloc[-1])
     last_low = float(df_15m["low"].iloc[-1])
+    last_idx = len(df_15m) - 1
 
     setup.candles_waited += 1
 
-    # 1) إبطال: إغلاق شمعة كامل تحت الحافة السفلى للـFVG
+    # 1) إبطال: إغلاق شمعة كامل تحت الحافة السفلى للـFVG -- له الأولوية دومًا،
+    #    حتى لو كان السعر قد لمس منطقة الدخول سابقًا وننتظر تأكيدًا.
     if Config.CANCEL_ON_FULL_CLOSE_BELOW_FVG and last_close < setup.fvg_low:
         return {"action": "CANCEL", "reason": "close_below_fvg", "confirmation": None}
 
@@ -57,34 +135,36 @@ def evaluate_pending_setup(setup: PendingSetup, df_15m, rsi14, ema_fast_series, 
     if Config.CANCEL_ON_SWEEP_LOW_INVALIDATED and last_close < setup.sweep_low:
         return {"action": "CANCEL", "reason": "sweep_low_invalidated", "confirmation": None}
 
-    # 3) هل دخل السعر منطقة الدخول (نسبة الـFVG المحددة)؟
-    touched_entry = last_low <= setup.entry_price
+    # 3) هل لمس السعر منطقة الدخول (الآن أو في شمعة سابقة)؟ نُبقي العلم True
+    #    بمجرد أول لمسة حتى لو ارتد السعر بعدها -- لا نطلب لمسًا متكررًا،
+    #    فقط ننتظر تأكيد بنية السعر على الشموع التالية.
+    if not setup.retracement_touched and last_low <= setup.entry_price:
+        setup.retracement_touched = True
 
-    if touched_entry:
-        rsi_val = float(rsi14.iloc[-1]) if rsi14.iloc[-1] == rsi14.iloc[-1] else None
-        rsi_prev = float(rsi14.iloc[-2]) if len(rsi14) > 1 and rsi14.iloc[-2] == rsi14.iloc[-2] else None
-        rsi_rising = (rsi_val is not None and rsi_prev is not None and rsi_val > rsi_prev)
-        rsi_ok = rsi_val is not None and rsi_val >= Config.CONFIRM_RSI_MIN
-        ema_ok = float(ema_fast_series.iloc[-1]) > float(ema_slow_series.iloc[-1])
+    if setup.retracement_touched:
+        rejection = _detect_rejection_wick(df_15m, last_idx)
+        mss = _detect_micro_mss(df_15m, last_idx)
+        price_confirmed = rejection["confirmed"] or mss["confirmed"]
 
         confirmation = {
-            "rsi_value": rsi_val,
-            "rsi_rising": rsi_rising,
-            "rsi_ok": rsi_ok,
-            "ema_fast_gt_slow": ema_ok,
+            "method": "rejection_wick" if rejection["confirmed"] else ("micro_mss" if mss["confirmed"] else None),
+            "rejection_wick": rejection,
+            "micro_mss": mss,
+            **_secondary_momentum_snapshot(rsi14, ema_fast_series, ema_slow_series),
         }
 
-        momentum_confirmed = (rsi_ok and rsi_rising and ema_ok)
+        if price_confirmed:
+            return {
+                "action": "TRIGGER",
+                "reason": f"price_action_confirmed_{confirmation['method']}",
+                "confirmation": confirmation,
+            }
 
-        if Config.REQUIRE_MOMENTUM_CONFIRMATION_HARD and not momentum_confirmed:
-            # ننتظر شمعة أخرى ضمن نافذة الصلاحية علّ الزخم يتأكد
-            if setup.candles_waited >= setup.expires_after_candles:
-                return {"action": "EXPIRE", "reason": "momentum_not_confirmed_before_expiry", "confirmation": confirmation}
-            return {"action": "WAIT", "reason": "waiting_momentum_confirmation", "confirmation": confirmation}
+        if setup.candles_waited >= setup.expires_after_candles:
+            return {"action": "EXPIRE", "reason": "price_confirmation_not_reached_before_expiry", "confirmation": confirmation}
+        return {"action": "WAIT", "reason": "waiting_price_action_confirmation", "confirmation": confirmation}
 
-        return {"action": "TRIGGER", "reason": "retracement_reached", "confirmation": confirmation}
-
-    # 4) انتهاء الصلاحية بدون retracement
+    # 4) لم يلمس السعر منطقة الدخول بعد إطلاقًا
     if setup.candles_waited >= setup.expires_after_candles:
         return {"action": "EXPIRE", "reason": "no_retracement_before_expiry", "confirmation": None}
 
