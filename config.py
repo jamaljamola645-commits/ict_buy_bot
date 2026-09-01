@@ -20,7 +20,11 @@ class Config:
     # Telegram / Exchange credentials
     # ------------------------------------------------------------------
     TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-    TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+    TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")  # احتياطي (fallback)
+    # المعرفات الجديدة للفصل بين الإشارات والحالة
+    TELEGRAM_SIGNAL_CHAT_ID = os.getenv("TELEGRAM_SIGNAL_CHAT_ID", "")
+    TELEGRAM_STATE_CHAT_ID = os.getenv("TELEGRAM_STATE_CHAT_ID", "")
+    
     BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "")       # اختياري لقراءة بيانات السوق فقط
     BINANCE_API_SECRET = os.getenv("BINANCE_API_SECRET", "")
 
