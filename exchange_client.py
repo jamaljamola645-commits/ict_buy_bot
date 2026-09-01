@@ -1,12 +1,23 @@
 """
 exchange_client.py
 ===================
-غلاف بسيط حول ccxt للتعامل مع Binance: جلب الشموع (OHLCV)، دفتر الأوامر،
-والتيكرز 24H، وبناء عالم (universe) أزواج USDT بحسب حجم التداول.
+غلاف حول ccxt للتعامل مع Binance، مُحصّن ضد:
+
+  1) استدعاء Futures (fapi.binance.com) بالخطأ أثناء load_markets() رغم أن
+     البوت يستخدم Spot فقط. السبب الحقيقي: ضبط options.defaultType='spot'
+     وحده لا يمنع load_markets() من محاولة تحميل أنواع أسواق أخرى (futures/
+     margin) في بعض إصدارات ccxt -- الحل الفعلي هو تقييد options.fetchMarkets
+     لتشمل 'spot' فقط صراحة.
+  2) الحظر (HTTP 418) الناتج عن تجاوز حدود الطلبات: بمجرد رصد 418/429، يدخل
+     العميل في "فترة تهدئة إجبارية" (Backoff) يرفض خلالها أي طلب جديد فورًا،
+     بدل الاستمرار بالمحاولة وتمديد مدة الحظر أكثر.
+  3) تكرار طلبات لا داعي لها: عمر إدراج نفس الرمز (listing age) يُخزَّن مؤقتًا
+     (cache) طوال عمر تشغيل العملية، فلا يُطلب أكثر من مرة واحدة لكل رمز.
 """
 
 from __future__ import annotations
 import logging
+import time
 import pandas as pd
 import ccxt
 
@@ -14,54 +25,125 @@ from config import Config
 
 log = logging.getLogger("ICT-Buy-Bot.exchange")
 
+# مدة التهدئة الإجبارية بعد رصد حظر/تقييد من Binance (ثانية).
+# يمكن ضبطها من config.py عبر إضافة: RATE_LIMIT_BACKOFF_SECONDS = 600
+# وإلا تُستخدم القيمة الافتراضية أدناه تلقائيًا (لا حاجة لتعديل config.py).
+DEFAULT_RATE_LIMIT_BACKOFF_SECONDS = 600
+
+
+class ExchangeBackoffError(Exception):
+    """
+    يُرفع عندما يكون العميل داخل فترة تهدئة إجبارية بعد حظر/تقييد من Binance.
+    يجب على main.py التقاطها والنوم لفترة أطول من الدورة العادية، وليس تجاهلها.
+    """
+    def __init__(self, remaining_seconds: float):
+        self.remaining_seconds = remaining_seconds
+        super().__init__(f"في فترة تهدئة بعد حظر Binance -- تبقّى {remaining_seconds:.0f} ثانية")
+
 
 class ExchangeClient:
     def __init__(self):
         params = {
             "enableRateLimit": True,
             "options": {
-                "defaultType": "spot"  # ← إلزامي لتجنب محاولة الاتصال بـ dapi.binance.com (Futures)
-            }
+                # === السطران الحاسمان لمنع أي اتصال بـ Futures نهائيًا ===
+                "defaultType": "spot",        # يحدد نوع السوق الافتراضي للعمليات
+                "fetchMarkets": ["spot"],     # يمنع load_markets() من محاولة تحميل
+                                               # أسواق futures/margin تلقائيًا (هذا
+                                               # هو مصدر طلبات fapi.binance.com غالبًا)
+                "adjustForTimeDifference": True,
+                "warnOnFetchOpenOrdersWithoutSymbol": False,
+            },
         }
         if Config.BINANCE_API_KEY and Config.BINANCE_API_SECRET:
             params["apiKey"] = Config.BINANCE_API_KEY
             params["secret"] = Config.BINANCE_API_SECRET
-        self.exchange = ccxt.binance(params)
-        self._markets = None
 
+        self.exchange = ccxt.binance(params)
+        # تأكيد إضافي مباشرة على الكائن (وليس فقط عبر params عند الإنشاء) --
+        # حماية مضاعفة في حال قام أي كود لاحق بتعديل options عن طريق الخطأ.
+        self.exchange.options["defaultType"] = "spot"
+        self.exchange.options["fetchMarkets"] = ["spot"]
+
+        self._markets = None
+        self._banned_until = 0.0
+        self._listing_age_cache: dict[str, float | None] = {}
+        self._backoff_seconds = getattr(
+            Config, "RATE_LIMIT_BACKOFF_SECONDS", DEFAULT_RATE_LIMIT_BACKOFF_SECONDS
+        )
+
+    # ------------------------------------------------------------------
+    # بوابة حماية موحّدة لكل طلب شبكة (Ban Guard)
+    # ------------------------------------------------------------------
+    def _check_ban(self) -> None:
+        remaining = self._banned_until - time.time()
+        if remaining > 0:
+            raise ExchangeBackoffError(remaining)
+
+    def _register_ban(self, error: Exception) -> None:
+        self._banned_until = time.time() + self._backoff_seconds
+        log.error(
+            f"🚫 تم رصد حظر/تقييد من Binance ({error}) -- "
+            f"إيقاف كل الطلبات لمدة {self._backoff_seconds} ثانية لتفادي تمديد الحظر."
+        )
+
+    def _request(self, fn, *args, **kwargs):
+        """
+        يُنفّذ أي استدعاء ccxt عبر بوابة موحّدة: يرفض الطلب فورًا (بدون اتصال
+        فعلي) أثناء فترة الحظر، ويُفعّل فترة تهدئة تلقائيًا عند رصد 418/429
+        أو أي رسالة خطأ تدل على حظر/تقييد.
+        """
+        self._check_ban()
+        try:
+            return fn(*args, **kwargs)
+        except (ccxt.DDoSProtection, ccxt.RateLimitExceeded, ccxt.ExchangeNotAvailable) as e:
+            self._register_ban(e)
+            raise
+        except ccxt.ExchangeError as e:
+            msg = str(e)
+            if "418" in msg or "429" in msg or "banned" in msg.lower() or "too many requests" in msg.lower():
+                self._register_ban(e)
+            raise
+
+    # ------------------------------------------------------------------
+    # Markets / Universe
+    # ------------------------------------------------------------------
     def load_markets(self):
+        """يُحمَّل مرة واحدة فقط طوال عمر تشغيل العملية (مُخزَّن في self._markets)."""
         if self._markets is None:
-            self._markets = self.exchange.load_markets()
+            self._markets = self._request(self.exchange.load_markets)
         return self._markets
 
     def fetch_ohlcv_df(self, symbol: str, timeframe: str, limit: int = 300) -> pd.DataFrame:
-        raw = self.exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+        raw = self._request(self.exchange.fetch_ohlcv, symbol, timeframe=timeframe, limit=limit)
         df = pd.DataFrame(raw, columns=["timestamp", "open", "high", "low", "close", "volume"])
         df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
         df = df.set_index("timestamp")
         return df
 
     def fetch_order_book(self, symbol: str, limit: int = 50) -> dict:
-        return self.exchange.fetch_order_book(symbol, limit=limit)
+        return self._request(self.exchange.fetch_order_book, symbol, limit=limit)
 
     def fetch_ticker(self, symbol: str) -> dict:
-        return self.exchange.fetch_ticker(symbol)
+        return self._request(self.exchange.fetch_ticker, symbol)
 
     def fetch_tickers(self) -> dict:
-        return self.exchange.fetch_tickers()
+        return self._request(self.exchange.fetch_tickers)
 
     def get_usdt_spot_universe(self, min_quote_volume: float | None = None) -> list[str]:
         """
         يُرجع قائمة رموز USDT (spot) التي يتجاوز حجم تداولها 24H الحد الأدنى.
-        هذا فلتر أولي سريع فقط -- فحص جودة الأصل الكامل (check_asset_quality)
-        يحدث لاحقًا لكل رمز على حدة.
+        طلب شبكة واحد فقط (fetch_tickers مُجمَّع لكل الرموز دفعة واحدة) +
+        load_markets المُخزَّن مسبقًا -- لا يوجد أي طلب منفصل لكل رمز هنا.
         """
         min_quote_volume = min_quote_volume or Config.MIN_QUOTE_VOLUME_24H
         markets = self.load_markets()
         try:
             tickers = self.fetch_tickers()
+        except ExchangeBackoffError:
+            raise
         except Exception as e:
-            log.warning(f"fetch_tickers failed, falling back to per-symbol fetch: {e}")
+            log.warning(f"fetch_tickers فشل: {e}")
             tickers = {}
 
         universe = []
@@ -81,13 +163,24 @@ class ExchangeClient:
         return universe
 
     def get_listing_age_days(self, symbol: str) -> float | None:
-        """تقدير عمر الإدراج عبر أول شمعة يومية متاحة (best-effort، قد يفشل لبعض الرموز)."""
+        """
+        تقدير عمر الإدراج، مع كاش دائم لعمر تشغيل العملية -- عمر الإدراج لا
+        يتغيّر عمليًا بين دورة وأخرى، فلا داعي لطلبه أكثر من مرة واحدة لكل رمز.
+        """
+        if symbol in self._listing_age_cache:
+            return self._listing_age_cache[symbol]
         try:
-            raw = self.exchange.fetch_ohlcv(symbol, timeframe="1d", limit=1, since=0)
+            raw = self._request(self.exchange.fetch_ohlcv, symbol, timeframe="1d", limit=1, since=0)
             if not raw:
+                self._listing_age_cache[symbol] = None
                 return None
             first_ts = raw[0][0]
             age_days = (pd.Timestamp.utcnow().value // 10**6 - first_ts) / (1000 * 60 * 60 * 24)
-            return float(age_days)
+            age_days = float(age_days)
+            self._listing_age_cache[symbol] = age_days
+            return age_days
+        except ExchangeBackoffError:
+            raise
         except Exception:
+            self._listing_age_cache[symbol] = None
             return None
