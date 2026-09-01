@@ -71,11 +71,7 @@ def check_hard_gates(
         "market_regime_acceptable": bool(regime.get("trend_ok")) and bool(regime.get("vol_regime_ok")),
         "asset_liquid_enough": bool(asset_quality.get("passed")),
         "htf_bullish_structure": bool(htf_bias.get("trend_ok")),
-        "valid_liquidity_sweep": (
-            sweep is not None 
-            and sweep["penetration_atr"] >= 0.25 
-            and (sweep["sweep_idx"] - sweep["swing_idx"]) <= 8
-        ),
+        "valid_liquidity_sweep": sweep is not None,
         "valid_displacement": displacement is not None,
         "fresh_fvg": bool(fvg and fvg.get("fresh")),
         "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_NET_RR),
