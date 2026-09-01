@@ -294,10 +294,15 @@ def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
 
 def main():
     exchange = ExchangeClient()
-    notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, Config.TELEGRAM_CHAT_ID)
+    
+    # قراءة المعرفات الجديدة مع fallback إلى TELEGRAM_CHAT_ID القديم
+    signal_chat = Config.TELEGRAM_SIGNAL_CHAT_ID or Config.TELEGRAM_CHAT_ID
+    state_chat = Config.TELEGRAM_STATE_CHAT_ID or Config.TELEGRAM_CHAT_ID
+    
+    notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
     state = StateStore(Config.STATE_FILE)
     cache = RuntimeCache()
-
+  
     log.info("=" * 60)
     log.info("ICT Buy Algorithm Bot — بدء التشغيل")
     log.info(f"Market Breadth cache: {BREADTH_CACHE_SECONDS}s | ملخص دوري كل {CYCLE_SUMMARY_INTERVAL_CYCLES} دورة")
