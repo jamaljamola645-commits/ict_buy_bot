@@ -10,6 +10,7 @@ Confirmed Swing Low -> Low < SwingLow ثم Close > SwingLow (أخذ سيولة �
 from __future__ import annotations
 from config import Config
 from indicators import find_swing_lows
+from indicators import find_significant_swing_lows
 
 
 def find_liquidity_sweep(df_15m, atr14) -> dict | None:
@@ -21,11 +22,13 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
     واستعادته بشمعة لاحقة ضمن حدود الـATR المسموحة.
     """
     n = len(df_15m)
-    swing_lows = find_swing_lows(
+    swing_lows = find_significant_swing_lows(
         df_15m,
+        atr_series=atr14,
         lookback=Config.SWEEP_SWING_LOOKBACK,
         left=Config.SWEEP_SWING_LEFT,
         right=Config.SWEEP_SWING_RIGHT,
+        min_prominence_atr=Config.SWEEP_MIN_PROMINENCE_ATR,
     )
     if not swing_lows:
         return None
