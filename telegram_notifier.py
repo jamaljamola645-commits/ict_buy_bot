@@ -1,8 +1,18 @@
 """
 telegram_notifier.py
 =====================
-إرسال إشارات الشراء (وتنبيهات النظام) إلى Telegram عبر Bot API مباشرة
-(بدون مكتبات خارجية إضافية -- فقط requests).
+إرسال كل أحداث دورة حياة الـsetup إلى Telegram، بحيث تصبح مجموعة المتابعة
+لوحة تحكم حيّة بدل الاعتماد على قراءة bot_state.json يدويًا:
+
+  🆕 setup جديد          -> send_new_setup()
+  ✅ إشارة شراء مُفعّلة   -> send_signal()      (موجودة مسبقًا، بدون تغيير في الشكل)
+  ⚠️ وصل للدخول لكن رُفض -> send_rejected()     (حالة جديدة: retracement تحقق لكن hard gate/score فشل)
+  ❌ إلغاء الـsetup       -> send_cancel()
+  ⏰ انتهاء صلاحية الـsetup -> send_expire()
+  📊 ملخص دوري            -> send_cycle_summary()
+
+ملف bot_state.json المحلي يبقى موجودًا كنسخة احتياطية (يُدار في state_store.py
+دون أي تغيير) -- هذا الملف فقط يضيف قناة الإشعارات الحيّة فوقه.
 """
 
 from __future__ import annotations
@@ -35,6 +45,9 @@ class TelegramNotifier:
             log.error(f"فشل إرسال رسالة Telegram: {e}")
             return False
 
+    # ------------------------------------------------------------------
+    # 🟢 إشارة شراء نهائية مقبولة (كما كانت سابقًا، بدون تغيير في الشكل)
+    # ------------------------------------------------------------------
     def send_signal(self, signal: dict) -> bool:
         return self.send_text(self._format_signal(signal))
 
@@ -62,4 +75,49 @@ class TelegramNotifier:
             f"BTC Regime: {s['btc_regime_status']} | Market Breadth: {s['breadth_pct']:.1f}%\n\n"
             f"⚠️ إشارة بحثية آلية وفق مواصفات استراتيجية غير مُثبتة الربحية بعد "
             f"(تتطلب Backtest/Walk-Forward قبل التداول الحقيقي)."
+        )
+
+    # ------------------------------------------------------------------
+    # 🆕 setup جديد (بانتظار الارتداد داخل الـFVG)
+    # ------------------------------------------------------------------
+    def send_new_setup(self, symbol: str, setup, sweep: dict | None = None, displacement: dict | None = None) -> bool:
+        extra = ""
+        if sweep and displacement:
+            extra = (
+                f"\nSweep: {sweep.get('penetration_atr', 0):.2f} ATR | "
+                f"Displacement: {displacement.get('body_atr_ratio', 0):.2f} ATR"
+            )
+        text = (
+            f"🆕 <b>{symbol}</b>: Setup جديد\n"
+            f"Entry: <code>{setup.entry_price:.6f}</code> | SL: <code>{setup.sl:.6f}</code>\n"
+            f"FVG: <code>{setup.fvg_low:.6f} - {setup.fvg_high:.6f}</code>"
+            f"{extra}\n"
+            f"⏳ ينتظر الارتداد (حتى {setup.expires_after_candles} شموع)"
+        )
+        return self.send_text(text)
+
+    # ------------------------------------------------------------------
+    # ❌ إلغاء / ⏰ انتهاء صلاحية
+    # ------------------------------------------------------------------
+    def send_cancel(self, symbol: str, reason_ar: str) -> bool:
+        return self.send_text(f"❌ <b>{symbol}</b>: تم الإلغاء\nالسبب: {reason_ar}")
+
+    def send_expire(self, symbol: str, reason_ar: str) -> bool:
+        return self.send_text(f"⏰ <b>{symbol}</b>: انتهت الصلاحية\n{reason_ar}")
+
+    # ------------------------------------------------------------------
+    # ⚠️ تحقق الـretracement لكن رُفضت الإشارة (hard gate / EV / score)
+    # ------------------------------------------------------------------
+    def send_rejected(self, symbol: str, reason_ar: str, details: str = "") -> bool:
+        text = f"⚠️ <b>{symbol}</b>: وصل السعر لمنطقة الدخول لكن رُفضت الإشارة\nالسبب: {reason_ar}"
+        if details:
+            text += f"\n({details})"
+        return self.send_text(text)
+
+    # ------------------------------------------------------------------
+    # 📊 ملخص دوري (نهاية كل دورة مسح)
+    # ------------------------------------------------------------------
+    def send_cycle_summary(self, pending_count: int, cooldown_count: int) -> bool:
+        return self.send_text(
+            f"📊 عدد الصفقات قيد المراقبة: {pending_count} | عدد العملات في كول داون: {cooldown_count}"
         )
