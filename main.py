@@ -1,16 +1,23 @@
 """
 main.py
 =======
-حلقة التشغيل الحية (Live Loop) التي تربط كل الطبقات:
+حلقة التشغيل الحية (Live Loop)، مُحدَّثة لحل مشكلتين واقعيتين على Render:
 
-  كل دورة فحص (scan cycle):
-    0) BTC Regime           -> إذا SHOCK أو regime غير مقبول: NO NEW LONGS هذه الدورة.
-    1) Market Breadth       -> إذا < 40%: NO NEW LONGS هذه الدورة.
-    2) تحديث الـPending Setups الحالية (retracement / cancel / expire).
-    3) مسح رموز جديدة (asset quality -> HTF bias -> sweep -> displacement -> FVG)
-       وإنشاء pending setups جديدة عند العثور على واحدة.
-    4) عند TRIGGER لأي pending setup: بناء الإشارة النهائية (SL/TP/RR/EV/Score)
-       وإرسالها عبر Telegram إذا اجتازت كل الـHard Gates.
+  1) الحظر (HTTP 418) من Binance بسبب حجم الطلبات: 
+     - Market Breadth (4H) لم يعد يُطلب كل دورة (60 ثانية) لكل الـ~44 عملة،
+       بل يُخزَّن مؤقتًا (cache) لمدة BREADTH_CACHE_SECONDS (15 دقيقة افتراضيًا)
+       -- هذا لا يؤثر على دقة الاستراتيجية لأن شمعة 4H أصلًا لا تُغلق إلا كل
+       4 ساعات، فإعادة حسابها كل 60 ثانية كانت زيادة غير مبررة أصلًا.
+     - نفس بيانات الـ4H المخزَّنة تُعاد استخدامها عند بناء الإشارة النهائية
+       (بدل طلب منفصل لكل إشارة) عبر get_cached_4h().
+     - عند رصد حظر فعلي (ExchangeBackoffError من exchange_client.py)، تتوقف
+       الحلقة الرئيسية فورًا عن أي طلب جديد وتنام لفترة أطول، بدل الاستمرار
+       بالمحاولة كل 60 ثانية وتمديد مدة الحظر.
+
+  2) لوحة تحكم حيّة عبر Telegram: كل تغيّر في حالة أي setup (جديد / مُفعّل /
+     مرفوض بعد الارتداد / مُلغى / منتهي الصلاحية) يُرسَل كرسالة فورية، بالإضافة
+     إلى ملخص دوري بعد كل دورة مسح. ملف bot_state.json المحلي يبقى كنسخة
+     احتياطية كما هو دون أي تغيير.
 
 تشغيل: python3 main.py
 متطلبات البيئة: انظر .env.example
@@ -19,12 +26,10 @@ main.py
 from __future__ import annotations
 import logging
 import time
-import os
-import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from dataclasses import dataclass, field
 
 from config import Config
-from exchange_client import ExchangeClient
+from exchange_client import ExchangeClient, ExchangeBackoffError
 from telegram_notifier import TelegramNotifier
 from state_store import StateStore
 from indicators import ema, rsi, atr
@@ -41,39 +46,88 @@ logging.basicConfig(
 )
 log = logging.getLogger("ICT-Buy-Bot")
 
+# ----------------------------------------------------------------------
+# ثوابت تُقرأ من config.py إن وُجدت، وإلا تُستخدم هذه الافتراضيات مباشرة
+# (لا حاجة لتعديل config.py لتشغيل الإصلاحات أدناه).
+# ----------------------------------------------------------------------
+BREADTH_CACHE_SECONDS = getattr(Config, "BREADTH_CACHE_SECONDS", 900)       # 15 دقيقة
+CYCLE_SUMMARY_INTERVAL_CYCLES = getattr(Config, "CYCLE_SUMMARY_INTERVAL_CYCLES", 1)
 
-# ================================================================
-# 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
-# ================================================================
-PORT = int(os.environ.get("PORT", 10000))
-
-class HealthHandler(BaseHTTPRequestHandler):
-    """معالج بسيط يرد بـ OK للتحقق من صحة الخدمة (Health Check)."""
-    def do_GET(self):
-        if self.path == "/" or self.path == "/health":
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"OK")
-        else:
-            self.send_response(404)
-            self.end_headers()
-
-def run_health_server():
-    """تشغيل خادم HTTP في خلفية البوت لاستقبال طلبات الصحة."""
-    server = HTTPServer(("0.0.0.0", PORT), HealthHandler)
-    log.info(f"✅ Health check server running on port {PORT}")
-    server.serve_forever()
-
-# تشغيل الخادم في خيط منفصل (daemon=True يعني ينتهي تلقائياً إذا انتهى البرنامج الرئيسي)
-health_thread = threading.Thread(target=run_health_server, daemon=True)
-health_thread.start()
+# ترجمة أسباب الإلغاء/الانتهاء/الرفض إلى نص عربي مفهوم لرسائل Telegram
+CANCEL_REASONS_AR = {
+    "close_below_fvg": "إغلاق شمعة كامل تحت الـFVG",
+    "sweep_low_invalidated": "انكسار قاع الـSweep",
+}
+EXPIRE_REASONS_AR = {
+    "no_retracement_before_expiry": "لم يصل السعر إلى منطقة الدخول خلال المدة المسموحة",
+    "momentum_not_confirmed_before_expiry": "لم يتأكد الزخم قبل انتهاء الصلاحية",
+}
+REJECTION_REASONS_AR = {
+    "invalid_risk_non_positive": "خطأ في حساب المخاطرة (SL غير منطقي)",
+    "no_opposing_liquidity_target": "لا يوجد هدف ربح واضح (لا سيولة معاكسة قريبة)",
+    "hard_gate_failed": "فشل أحد الشروط الإلزامية",
+    "non_positive_expected_value": "القيمة المتوقعة (EV) سلبية",
+    "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
+}
 
 
-# ================================================================
-# 2. دوال البوت الأساسية
-# ================================================================
+def _format_hard_gate_failures(signal: dict) -> str:
+    hard = signal.get("hard_gates") or {}
+    gates = hard.get("gates") or {}
+    failed = [k for k, v in gates.items() if not v]
+    return "، ".join(failed) if failed else ""
 
-def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache) -> None:
+
+@dataclass
+class RuntimeCache:
+    """كاش داخل الذاكرة يعيش طوال عمر تشغيل العملية، لتقليل الطلبات المكررة."""
+    breadth: dict | None = None
+    breadth_computed_at: float = 0.0
+    df_4h_cache: dict = field(default_factory=dict)  # symbol -> (df, fetched_at)
+    cycle_count: int = 0
+
+
+def get_cached_4h(exchange, symbol: str, cache: RuntimeCache):
+    """يُعيد بيانات 4H من الكاش إن كانت حديثة بما يكفي، وإلا يجلبها ويحدّث الكاش."""
+    now = time.time()
+    entry = cache.df_4h_cache.get(symbol)
+    if entry is not None and (now - entry[1]) < BREADTH_CACHE_SECONDS:
+        return entry[0]
+    df = exchange.fetch_ohlcv_df(symbol, "4h", limit=Config.HTF_4H_CANDLES)
+    cache.df_4h_cache[symbol] = (df, now)
+    return df
+
+
+def get_or_refresh_breadth(exchange, universe: list[str], cache: RuntimeCache) -> dict:
+    """
+    يعيد Market Breadth من الكاش إن كان لا يزال ضمن BREADTH_CACHE_SECONDS،
+    وإلا يعيد حسابه فعليًا (وهذا هو المكان الوحيد الذي يُطلق ~44 طلب 4H دفعة
+    واحدة -- ويحدث كل 15 دقيقة تقريبًا بدل كل 60 ثانية).
+    """
+    now = time.time()
+    if cache.breadth is not None and (now - cache.breadth_computed_at) < BREADTH_CACHE_SECONDS:
+        return cache.breadth
+
+    breadth_data_4h = {}
+    for sym in universe:
+        try:
+            breadth_data_4h[sym] = get_cached_4h(exchange, sym, cache)
+        except ExchangeBackoffError:
+            raise
+        except Exception as e:
+            log.debug(f"{sym}: فشل جلب 4H لحساب الـbreadth ({e})")
+
+    breadth = compute_market_breadth(breadth_data_4h)
+    cache.breadth = breadth
+    cache.breadth_computed_at = now
+    log.info(
+        f"🔄 تم تحديث Market Breadth فعليًا (طلبات جديدة) -- سيُستخدم من الكاش "
+        f"لمدة {BREADTH_CACHE_SECONDS // 60} دقيقة تقريبًا."
+    )
+    return breadth
+
+
+def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache: RuntimeCache) -> None:
     """يمرّ على كل الـpending setups الحالية ويقرر: TRIGGER / CANCEL / EXPIRE / WAIT."""
     for symbol, setup in state.all_pending_setups().items():
         try:
@@ -95,12 +149,18 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
             if result["action"] in ("CANCEL", "EXPIRE"):
                 log.info(f"{symbol}: setup {result['action']} ({result['reason']})")
                 state.remove_pending_setup(symbol)
+                if result["action"] == "CANCEL":
+                    reason_ar = CANCEL_REASONS_AR.get(result["reason"], result["reason"])
+                    notifier.send_cancel(symbol, reason_ar)
+                else:
+                    reason_ar = EXPIRE_REASONS_AR.get(result["reason"], result["reason"])
+                    notifier.send_expire(symbol, reason_ar)
                 continue
 
             if result["action"] == "TRIGGER":
                 log.info(f"{symbol}: retracement reached -> بناء الإشارة النهائية")
                 atr14 = atr(df_15m, 14)
-                df_4h = exchange.fetch_ohlcv_df(symbol, "4h", limit=Config.HTF_4H_CANDLES)
+                df_4h = get_cached_4h(exchange, symbol, cache)  # إعادة استخدام الكاش بدل طلب منفصل
                 htf = check_htf_bias(df_4h)
 
                 order_book = exchange.fetch_order_book(symbol)
@@ -113,11 +173,9 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     listing_age_days=exchange.get_listing_age_days(symbol),
                 )
 
-                sweep = {"swing_low": setup.swing_low, "sweep_low": setup.sweep_low, "penetration_atr": None}
-                # نعيد استخراج تفاصيل sweep/displacement/fvg الأصلية عبر إعادة المسح على نفس البيانات
-                # (لضمان تطابق الأرقام المستخدمة في التسجيل مع تلك المخزّنة وقت الاكتشاف)
+                sweep_fallback = {"swing_low": setup.swing_low, "sweep_low": setup.sweep_low, "penetration_atr": None}
                 detection = scan_symbol_for_new_setup(df_15m)
-                sweep_full = detection["sweep"] if detection else sweep
+                sweep_full = detection["sweep"] if detection else sweep_fallback
                 displacement_full = detection["displacement"] if detection else {"body_atr_ratio": 0}
                 fvg_full = detection["fvg"] if detection else {"fresh": True, "fvg_low": setup.fvg_low, "fvg_high": setup.fvg_high}
 
@@ -142,17 +200,22 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
 
                 if signal.get("rejected"):
                     log.info(f"{symbol}: تم رفض الإشارة عند التفعيل -> {signal.get('reason')}")
+                    reason_ar = REJECTION_REASONS_AR.get(signal.get("reason"), signal.get("reason", "غير معروف"))
+                    details = _format_hard_gate_failures(signal) if signal.get("reason") == "hard_gate_failed" else ""
+                    notifier.send_rejected(symbol, reason_ar, details)
                     continue
 
                 log.info(f"{symbol}: ✅ إشارة شراء — Score={signal['score']} ({signal['rating']})")
                 notifier.send_signal(signal)
                 state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
 
+        except ExchangeBackoffError:
+            raise  # لا نُكمل الحلقة على بقية الرموز أثناء الحظر -- نوقف الدورة فورًا
         except Exception as e:
             log.exception(f"{symbol}: خطأ أثناء تحديث الـpending setup: {e}")
 
 
-def scan_for_new_setups(exchange, state, universe, high_quality_only: bool, df_15m_cache) -> None:
+def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: bool, df_15m_cache) -> None:
     for symbol in universe:
         if state.is_in_cooldown(symbol):
             continue
@@ -176,66 +239,80 @@ def scan_for_new_setups(exchange, state, universe, high_quality_only: bool, df_1
                 f"(sweep penetration={detection['sweep']['penetration_atr']:.2f} ATR, "
                 f"displacement={detection['displacement']['body_atr_ratio']:.2f} ATR)"
             )
+            notifier.send_new_setup(symbol, setup, detection["sweep"], detection["displacement"])
+        except ExchangeBackoffError:
+            raise
         except Exception as e:
             log.warning(f"{symbol}: خطأ أثناء المسح ({e})")
             continue
 
 
-def scan_cycle(exchange, state, notifier) -> None:
+def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     df_15m_cache: dict = {}
+    cache.cycle_count += 1
 
     # 0) BTC Regime
     btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
     regime = compute_btc_regime(btc_1h)
     if regime["shock"]:
         log.info(f"SHOCK regime ({regime['shock_reasons']}) -> NO NEW LONGS هذه الدورة.")
-        # لا نزال نُحدّث الـpending setups لفحص الإلغاء/الانتهاء حتى في حالة الصدمة
-        update_pending_setups(exchange, state, notifier, regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, df_15m_cache)
+        update_pending_setups(exchange, state, notifier, regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, df_15m_cache, cache)
+        _maybe_send_cycle_summary(state, notifier, cache)
         return
     if not regime["trend_ok"] or not regime["vol_regime_ok"]:
         log.info("BTC regime غير مقبول -> تخطي البحث عن setups جديدة هذه الدورة.")
 
-    # 1) Universe + Market Breadth
+    # 1) Universe + Market Breadth (Breadth مُخزَّن مؤقتًا -- انظر get_or_refresh_breadth)
     universe = exchange.get_usdt_spot_universe()
     log.info(f"عدد الأصول ضمن العالم (universe): {len(universe)}")
 
-    breadth_data_4h = {}
-    for sym in universe:
-        try:
-            breadth_data_4h[sym] = exchange.fetch_ohlcv_df(sym, "4h", limit=Config.BREADTH_EMA_PERIOD + 10)
-        except Exception as e:
-            log.debug(f"{sym}: فشل جلب 4H لحساب الـbreadth ({e})")
-    breadth = compute_market_breadth(breadth_data_4h)
+    breadth = get_or_refresh_breadth(exchange, universe, cache)
     log.info(f"Market Breadth: {breadth['breadth_pct']:.1f}% ({breadth['status']})")
 
     # 2) تحديث الـpending setups أولًا (بغض النظر عن السماح بصفقات جديدة)
-    update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache)
+    update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
 
     # 3) البحث عن setups جديدة فقط إذا كانت بيئة السوق تسمح
-    if regime["shock"] or not regime["trend_ok"] or not regime["vol_regime_ok"]:
-        return
-    if breadth["breadth_pct"] < Config.BREADTH_WEAK_MIN:
-        log.info("Market breadth ضعيف جدًا -> لا صفقات جديدة هذه الدورة.")
-        return
+    if not (regime["shock"] or not regime["trend_ok"] or not regime["vol_regime_ok"]):
+        if breadth["breadth_pct"] < Config.BREADTH_WEAK_MIN:
+            log.info("Market breadth ضعيف جدًا -> لا صفقات جديدة هذه الدورة.")
+        else:
+            high_quality_only = breadth["breadth_pct"] < Config.BREADTH_STRONG_MIN
+            scan_for_new_setups(exchange, state, notifier, universe, high_quality_only, df_15m_cache)
 
-    high_quality_only = breadth["breadth_pct"] < Config.BREADTH_STRONG_MIN
-    scan_for_new_setups(exchange, state, universe, high_quality_only, df_15m_cache)
+    _maybe_send_cycle_summary(state, notifier, cache)
+
+
+def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
+    if cache.cycle_count % max(1, CYCLE_SUMMARY_INTERVAL_CYCLES) != 0:
+        return
+    now = time.time()
+    pending_count = len(state.data.get("pending_setups", {}))
+    cooldown_count = sum(1 for exp in state.data.get("sent_signals", {}).values() if exp > now)
+    notifier.send_cycle_summary(pending_count, cooldown_count)
 
 
 def main():
     exchange = ExchangeClient()
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, Config.TELEGRAM_CHAT_ID)
     state = StateStore(Config.STATE_FILE)
+    cache = RuntimeCache()
 
     log.info("=" * 60)
     log.info("ICT Buy Algorithm Bot — بدء التشغيل")
+    log.info(f"Market Breadth cache: {BREADTH_CACHE_SECONDS}s | ملخص دوري كل {CYCLE_SUMMARY_INTERVAL_CYCLES} دورة")
     log.info("⚠️  هذه الاستراتيجية 'research specification' غير مُثبتة الربحية بعد.")
     log.info("    يجب إجراء Backtest / Walk-Forward قبل استخدامها بأموال حقيقية.")
     log.info("=" * 60)
 
     while True:
         try:
-            scan_cycle(exchange, state, notifier)
+            scan_cycle(exchange, state, notifier, cache)
+        except ExchangeBackoffError as e:
+            sleep_for = max(e.remaining_seconds, 30) + 15  # هامش أمان إضافي فوق مدة التهدئة المتبقية
+            log.error(f"⏸️  تهدئة إجبارية بسبب حظر Binance -- نوم {sleep_for:.0f} ثانية قبل المحاولة القادمة.")
+            time.sleep(sleep_for)
+            continue
         except Exception as e:
             log.exception(f"خطأ غير متوقع في دورة الفحص: {e}")
         time.sleep(Config.SCAN_INTERVAL_SECONDS)
