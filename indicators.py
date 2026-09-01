@@ -105,7 +105,49 @@ def find_swing_lows(
             result.append(i)
     return result
 
+def find_significant_swing_lows(
+    df: pd.DataFrame,
+    atr_series: pd.Series,
+    lookback: int = 30,
+    left: int = 2,
+    right: int = 2,
+    min_prominence_atr: float = 0.3,
+    prominence_window: int = 10,
+) -> list[int]:
+    """
+    مثل find_swing_lows لكن بفلتر بروز إضافي: يُشترط أن يكون القاع أدنى
+    بمقدار min_prominence_atr × ATR على الأقل من أقرب قمة محلية (±prominence_window
+    شمعة)، لاستبعاد التذبذبات الصغيرة داخل اتجاه نشط. كما تسمح بحالات Equal Lows
+    (بخلاف find_swing_lows التي تستبعدها بشرط التفرّد الصارم).
+    """
+    lows = df["low"]
+    highs = df["high"]
+    n = len(df)
+    start = max(left, n - lookback)
+    end = n - right
 
+    result = []
+    for i in range(start, end):
+        window = lows.iloc[i - left : i + right + 1]
+        val = lows.iloc[i]
+        # نسمح بالتعادل: val يجب أن يكون الأدنى (أو مساويًا للأدنى) في نافذته
+        if val > window.min():
+            continue
+
+        atr_val = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else None
+        if not atr_val or atr_val <= 0:
+            continue
+
+        w_start = max(0, i - prominence_window)
+        w_end = min(n, i + prominence_window)
+        local_high = highs.iloc[w_start:w_end].max()
+        prominence_atr = (local_high - val) / atr_val
+
+        if prominence_atr >= min_prominence_atr:
+            result.append(i)
+
+    return result
+    
 def find_swing_highs(
     df: pd.DataFrame, lookback: int = 30, left: int = 2, right: int = 2
 ) -> list[int]:
