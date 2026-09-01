@@ -93,7 +93,9 @@ class Config:
     SWEEP_SWING_RIGHT = 3
     SWEEP_MIN_ATR = 0.25
     SWEEP_MAX_ATR = 1.0               # حد بنيوي أولي (يُضبط بالـbacktest)
-    SWEEP_RECENCY_CANDLES = 6      # لا نقبل sweep قديم أكثر من هذا العدد من الشموع
+    SWEEP_RECENCY_CANDLES = 6   # لا نقبل sweep قديم أكثر من هذا العدد من الشموع 
+    SWEEP_RECLAIM_BUFFER_ATR = 0.05           # ✅ هامش الإغلاق فوق القاع
+    SWEEP_MAX_PIVOT_AGE_CANDLES = 6           # ✅ أقصى فجوة بين القاع والاختراق (ضبطتها من 8 إلى 6 لتتناسب مع RECENCY)
 
     # ------------------------------------------------------------------
     # 5) Displacement
