@@ -29,6 +29,11 @@ class PendingSetup:
     expires_after_candles: int
     candles_waited: int = 0
     status: str = "WAITING_RETRACEMENT"  # WAITING_RETRACEMENT | TRIGGERED | CANCELLED | EXPIRED
+    # يبقى True بمجرد أن يلمس السعر منطقة الدخول ولو مرة واحدة (حتى لو ارتد
+    # السعر بعدها)، حتى لا نطلب "لمس منطقة الدخول" مجددًا وننتظر فقط تأكيد
+    # السعر (Rejection Wick / Micro MSS) على الشموع التالية. القيمة الافتراضية
+    # False تجعل الحقل متوافقًا مع أي bot_state.json محفوظ من نسخة سابقة.
+    retracement_touched: bool = False
 
 
 class StateStore:
@@ -46,14 +51,6 @@ class StateStore:
         return {"pending_setups": {}, "sent_signals": {}}
 
     def save(self) -> None:
-        # إنشاء مسار مؤقت في نفس المجلد لتجنب مشاكل /tmp/ على Windows
-        import os
-        
-        # إذا كان المسار يحتوي على مجلدات غير موجودة، قم بإنشائها
-        dir_path = os.path.dirname(self.path)
-        if dir_path and not os.path.exists(dir_path):
-            os.makedirs(dir_path, exist_ok=True)
-        
         tmp_path = self.path + ".tmp"
         with open(tmp_path, "w") as f:
             json.dump(self.data, f, indent=2)
