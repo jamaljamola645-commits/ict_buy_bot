@@ -33,35 +33,33 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
     for swing_idx in reversed(swing_lows):
         swing_low_price = float(df_15m["low"].iloc[swing_idx])
 
-        # لا نبحث عن sweep إلا ضمن نافذة recency (نتجنب اعتبار sweep قديم كإشارة حية)
         search_start = max(swing_idx + 1, n - Config.SWEEP_RECENCY_CANDLES)
         if search_start > n - 1:
             continue
 
-        for i in range(search_start, n):
-            candle_low = float(df_15m["low"].iloc[i])
-            candle_close = float(df_15m["close"].iloc[i])
+        # جديد: لا نبحث أبعد من MAX_PIVOT_AGE شمعة بعد القاع نفسه
+        max_i = min(n - 1, swing_idx + Config.SWEEP_MAX_PIVOT_AGE_CANDLES)
+        if max_i < search_start:
+            continue
 
-            # 1- عرف atr_val أولاً
+        for i in range(search_start, max_i + 1):
             atr_val = float(atr14.iloc[i]) if atr14.iloc[i] == atr14.iloc[i] else None
             if not atr_val or atr_val <= 0:
                 continue
 
-            # 2- احسب العمق
-            penetration = swing_low_price - candle_low
-            penetration_atr = penetration / atr_val
+            candle_low = float(df_15m["low"].iloc[i])
+            candle_close = float(df_15m["close"].iloc[i])
+            reclaim_threshold = swing_low_price + (Config.SWEEP_RECLAIM_BUFFER_ATR * atr_val)
 
-            # 3- تحقق من جميع الشروط (بما فيها الإغلاق القوي)
-            if (
-                candle_low < swing_low_price
-                and candle_close > swing_low_price + (0.05 * atr_val)
-                and Config.SWEEP_MIN_ATR <= penetration_atr <= Config.SWEEP_MAX_ATR
-            ):
-                return {
-                    "swing_idx": swing_idx,
-                    "swing_low": swing_low_price,
-                    "sweep_idx": i,
-                    "sweep_low": candle_low,
-                    "penetration_atr": penetration_atr,
-                }
+            if candle_low < swing_low_price and candle_close > reclaim_threshold:
+                penetration = swing_low_price - candle_low
+                penetration_atr = penetration / atr_val
+                if Config.SWEEP_MIN_ATR <= penetration_atr <= Config.SWEEP_MAX_ATR:
+                    return {
+                        "swing_idx": swing_idx,
+                        "swing_low": swing_low_price,
+                        "sweep_idx": i,
+                        "sweep_low": candle_low,
+                        "penetration_atr": penetration_atr,
+                    }
     return None
