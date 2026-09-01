@@ -21,6 +21,8 @@ main.py
 
   3) خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render).
 
+  4) منطق التأكيد الجديد (Rejection Wick و Micro MSS) بدلاً من RSI/EMA.
+
 تشغيل: python3 main.py
 متطلبات البيئة: انظر .env.example
 """
@@ -102,9 +104,10 @@ CANCEL_REASONS_AR = {
     "close_below_fvg": "إغلاق شمعة كامل تحت الـFVG",
     "sweep_low_invalidated": "انكسار قاع الـSweep",
 }
+# ✅ النسخة الجديدة (مع سبب التأكيد الجديد)
 EXPIRE_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر إلى منطقة الدخول خلال المدة المسموحة",
-    "momentum_not_confirmed_before_expiry": "لم يتأكد الزخم قبل انتهاء الصلاحية",
+    "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد (لا Rejection Wick ولا Micro MSS) قبل انتهاء الصلاحية",
 }
 REJECTION_REASONS_AR = {
     "invalid_risk_non_positive": "خطأ في حساب المخاطرة (SL غير منطقي)",
