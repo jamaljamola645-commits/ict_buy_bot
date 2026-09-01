@@ -340,8 +340,8 @@ def main():
     exchange = ExchangeClient()
     
     # قراءة المعرفات الجديدة مع fallback إلى TELEGRAM_CHAT_ID القديم
-    signal_chat = Config.TELEGRAM_SIGNAL_CHAT_ID or Config.TELEGRAM_CHAT_ID
-    state_chat = Config.TELEGRAM_STATE_CHAT_ID or Config.TELEGRAM_CHAT_ID
+    signal_chat = Config.TELEGRAM_CHAT_ID
+    state_chat = Config.TELEGRAM_STATE_CHAT_ID
     
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
     state = StateStore(Config.STATE_FILE)
