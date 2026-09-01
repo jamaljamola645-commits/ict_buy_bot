@@ -19,6 +19,8 @@ main.py
      إلى ملخص دوري بعد كل دورة مسح. ملف bot_state.json المحلي يبقى كنسخة
      احتياطية كما هو دون أي تغيير.
 
+  3) خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render).
+
 تشغيل: python3 main.py
 متطلبات البيئة: انظر .env.example
 """
@@ -26,8 +28,50 @@ main.py
 from __future__ import annotations
 import logging
 import time
+import os
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 from dataclasses import dataclass, field
 
+# ================================================================
+# 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
+# ================================================================
+PORT = int(os.environ.get("PORT", 10000))
+
+class HealthHandler(BaseHTTPRequestHandler):
+    """معالج بسيط يرد بـ OK للتحقق من صحة الخدمة (Health Check)."""
+    def do_GET(self):
+        if self.path == "/" or self.path == "/health":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK")
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_HEAD(self):
+        # دعم طلبات HEAD التي قد ترسلها بعض خدمات المراقبة
+        if self.path == "/" or self.path == "/health":
+            self.send_response(200)
+            self.end_headers()
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+def run_health_server():
+    """تشغيل خادم HTTP في خلفية البوت لاستقبال طلبات الصحة."""
+    server = HTTPServer(("0.0.0.0", PORT), HealthHandler)
+    log = logging.getLogger("ICT-Buy-Bot.health")
+    log.info(f"✅ Health check server running on port {PORT}")
+    server.serve_forever()
+
+# تشغيل الخادم في خيط منفصل (daemon=True يعني ينتهي تلقائياً إذا انتهى البرنامج الرئيسي)
+health_thread = threading.Thread(target=run_health_server, daemon=True)
+health_thread.start()
+
+# ================================================================
+# 2. استيراد مكونات البوت الأساسية
+# ================================================================
 from config import Config
 from exchange_client import ExchangeClient, ExchangeBackoffError
 from telegram_notifier import TelegramNotifier
@@ -302,7 +346,7 @@ def main():
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
     state = StateStore(Config.STATE_FILE)
     cache = RuntimeCache()
-  
+
     log.info("=" * 60)
     log.info("ICT Buy Algorithm Bot — بدء التشغيل")
     log.info(f"Market Breadth cache: {BREADTH_CACHE_SECONDS}s | ملخص دوري كل {CYCLE_SUMMARY_INTERVAL_CYCLES} دورة")
