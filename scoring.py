@@ -73,10 +73,19 @@ def score_displacement(disp: dict) -> float:
     return _linear_score(ratio, Config.DISPLACEMENT_MIN_BODY_ATR, 1.5)
 
 
-def score_fvg_quality(fvg: dict, atr_val: float) -> float:
-    if not fvg.get("fresh"):
+def score_entry_zone_quality(zone: dict, atr_val: float) -> float:
+    """
+    مُعمَّمة لأي نوع منطقة دخول (FVG/OB/OTE)، بدل FVG فقط سابقًا.
+    OTE لا يملك مفهوم "فجوة/امتلاء" طبيعي (نطاق فيبوناتشي هندسي بحت)، فيُعطى
+    قيمة أساسية ثابتة متحفظة إلى حين معايرتها عبر backtest فعلي.
+    """
+    if not zone.get("fresh"):
         return 0.0
-    gap = fvg.get("fvg_high", 0.0) - fvg.get("fvg_low", 0.0)
+
+    if zone.get("type") == "OTE":
+        return 0.6
+
+    gap = zone.get("zone_high", 0.0) - zone.get("zone_low", 0.0)
     if not atr_val or atr_val <= 0:
         return 0.5
     gap_atr = gap / atr_val
