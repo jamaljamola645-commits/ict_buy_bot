@@ -20,6 +20,11 @@ class PendingSetup:
     symbol: str
     swing_low: float
     sweep_low: float
+    # ملاحظة توافق: أسماء الحقلين fvg_low/fvg_high أُبقيت كما هي (رغم أن منطقة
+    # الدخول قد تكون الآن FVG أو Order Block أو OTE) حتى يبقى bot_state.json
+    # المحفوظ من أي نسخة سابقة قابلًا للقراءة دون أي تعديل يدوي أو كسر عند
+    # إعادة التشغيل. استخدم الخاصيتين zone_low/zone_high أدناه في الكود الجديد
+    # لوضوح أكبر -- كلاهما يشيران لنفس القيمتين.
     fvg_low: float
     fvg_high: float
     entry_price: float
@@ -34,6 +39,18 @@ class PendingSetup:
     # السعر (Rejection Wick / Micro MSS) على الشموع التالية. القيمة الافتراضية
     # False تجعل الحقل متوافقًا مع أي bot_state.json محفوظ من نسخة سابقة.
     retracement_touched: bool = False
+    # نوع منطقة الدخول المُستخدمة لهذا الـsetup: FVG | OB | OTE. القيمة
+    # الافتراضية "FVG" متوافقة تلقائيًا مع أي setup محفوظ من قبل إضافة
+    # Order Block/OTE (كانت جميعها FVG أصلًا).
+    zone_type: str = "FVG"
+
+    @property
+    def zone_low(self) -> float:
+        return self.fvg_low
+
+    @property
+    def zone_high(self) -> float:
+        return self.fvg_high
 
 
 class StateStore:
