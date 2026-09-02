@@ -66,7 +66,7 @@ class Config:
     # ------------------------------------------------------------------
     # 2) Asset Quality
     # ------------------------------------------------------------------
-    MIN_QUOTE_VOLUME_24H = 10_000_000     # $10M
+    MIN_QUOTE_VOLUME_24H = 5_000_000     # $10M
     MAX_SPREAD_PCT = 0.10                 # %
     MIN_VOLUME_PERCENTILE = 30
     MAX_EXECUTION_IMPACT_PCT = 0.15       # % (حسب حجم الصفقة المخطط)
@@ -112,12 +112,24 @@ class Config:
     RVOL_LOOKBACK_DAYS = 20
     BAR_MINUTES_15M = 15
 
+   
     # ------------------------------------------------------------------
-    # 8) Entry (FVG retracement)
+    # 7-8) منطقة الدخول (Entry Zone) -- سلسلة أولوية بدل الاعتماد على FVG فقط
     # ------------------------------------------------------------------
-    ENTRY_FVG_RATIO = 0.50            # 50% من الـFVG (قابل للمقارنة لاحقًا مع 25%/75%)
+    # بعد كل Sweep+Displacement صالح، تُجرَّب مناطق الدخول بهذا الترتيب، وتُستخدم
+    # أول منطقة "طازجة" (fresh) تُوجد -- لا صفقات متعددة متضاربة على نفس الحدث:
+    #   1) FVG (Fair Value Gap)      -- الأفضل عادة عند توفرها
+    #   2) Order Block                -- آخر شمعة هابطة قبل الـdisplacement مباشرة
+    #   3) OTE (Optimal Trade Entry)  -- نطاق فيبوناتشي 61.8%-79%، fallback هندسي
+    #      أخير لا يعتمد على تشكّل فجوة سعرية أو Order Block، فيُغطي حالات
+    #      Sweep+Displacement صحيحة كانت ستُفقَد سابقًا لعدم وجود FVG.
+    ENTRY_ZONE_RATIO = 0.50           # نسبة الدخول داخل المنطقة المُختارة (FVG/OB)، 50% افتراضيًا
+    OB_LOOKBACK = 5                   # أقصى عدد شموع للبحث للخلف عن آخر شمعة هابطة قبل الـdisplacement
+    OTE_FIB_SHALLOW = 0.618           # الحد الأعلى لمنطقة الـOTE (61.8% ارتداد)
+    OTE_FIB_DEEP = 0.79               # الحد الأدنى لمنطقة الـOTE (79% ارتداد)
+ 
     SETUP_EXPIRY_CANDLES = 7          # 6-8 شموع بدون retracement -> expired
-    CANCEL_ON_FULL_CLOSE_BELOW_FVG = True
+    CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
     CANCEL_ON_SWEEP_LOW_INVALIDATED = True
 
      # ------------------------------------------------------------------
