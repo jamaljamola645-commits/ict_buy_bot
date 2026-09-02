@@ -3,10 +3,14 @@ entry_engine.py
 ================
 الطبقة 8-9: إدارة الـ"Pending Setup" عبر دورات الفحص المتتالية.
 
-تحديث مهم: التفعيل (Trigger) لم يعد يعتمد على RSI/EMA (مؤشرات متأخرة تعتمد
-على متوسطات لأسعار سابقة، فتلتقط بداية الموجة الصاعدة بعد فوات جزء منها).
-بدلًا من ذلك، بمجرد لمس منطقة الدخول (50% من الـFVG)، يُفعَّل الدخول عند
-تحقق أي من شرطي بنية سعر مباشرين (OR وليس AND):
+منطقة الدخول نفسها لم تعد مقتصرة على FVG فقط -- تُختار بأولوية FVG -> Order
+Block -> OTE (انظر entry_zones.py)، لتغطية حالات Sweep+Displacement صحيحة
+كانت ستُفقَد سابقًا لعدم تشكّل فجوة سعرية.
+
+كذلك التفعيل (Trigger) لم يعد يعتمد على RSI/EMA (مؤشرات متأخرة تعتمد على
+متوسطات لأسعار سابقة، فتلتقط بداية الموجة الصاعدة بعد فوات جزء منها).
+بدلًا من ذلك، بمجرد لمس منطقة الدخول المُختارة (50% من عرضها)، يُفعَّل الدخول
+عند تحقق أي من شرطي بنية سعر مباشرين (OR وليس AND):
 
   1) Rejection Wick : ذيل سفلي طويل + إغلاق في الجزء العلوي من الشمعة نفسها
                        التي لمست منطقة الدخول -- تأكيد فوري بلا أي تأخير.
@@ -25,23 +29,28 @@ from state_store import PendingSetup
 from risk_engine import compute_stop_loss
 
 
-def create_pending_setup(symbol: str, sweep: dict, fvg: dict, atr_val: float, now_ts: float) -> PendingSetup:
-    fvg_low = fvg["fvg_low"]
-    fvg_high = fvg["fvg_high"]
-    entry_price = fvg_low + Config.ENTRY_FVG_RATIO * (fvg_high - fvg_low)
+def create_pending_setup(symbol: str, sweep: dict, zone: dict, atr_val: float, now_ts: float) -> PendingSetup:
+    """
+    zone: القاموس الموحَّد الناتج عن entry_zones.find_entry_zone() --
+    {"type": "FVG"|"OB"|"OTE", "zone_low":..., "zone_high":..., "fresh": True, ...}
+    """
+    zone_low = zone["zone_low"]
+    zone_high = zone["zone_high"]
+    entry_price = zone_low + Config.ENTRY_ZONE_RATIO * (zone_high - zone_low)
     sl = compute_stop_loss(sweep["sweep_low"], atr_val)
 
     return PendingSetup(
         symbol=symbol,
         swing_low=sweep["swing_low"],
         sweep_low=sweep["sweep_low"],
-        fvg_low=fvg_low,
-        fvg_high=fvg_high,
+        fvg_low=zone_low,   # الاسم أُبقي للتوافق الخلفي -- انظر التعليق في state_store.py
+        fvg_high=zone_high,
         entry_price=entry_price,
         sl=sl,
         atr_at_detection=atr_val,
         created_at_ts=now_ts,
         expires_after_candles=Config.SETUP_EXPIRY_CANDLES,
+        zone_type=zone.get("type", "FVG"),
     )
 
 
@@ -126,10 +135,11 @@ def evaluate_pending_setup(
 
     setup.candles_waited += 1
 
-    # 1) إبطال: إغلاق شمعة كامل تحت الحافة السفلى للـFVG -- له الأولوية دومًا،
-    #    حتى لو كان السعر قد لمس منطقة الدخول سابقًا وننتظر تأكيدًا.
-    if Config.CANCEL_ON_FULL_CLOSE_BELOW_FVG and last_close < setup.fvg_low:
-        return {"action": "CANCEL", "reason": "close_below_fvg", "confirmation": None}
+    # 1) إبطال: إغلاق شمعة كامل تحت الحافة السفلى لمنطقة الدخول (أيًا كان نوعها
+    #    FVG/OB/OTE) -- له الأولوية دومًا، حتى لو كان السعر قد لمس منطقة الدخول
+    #    سابقًا وننتظر تأكيدًا.
+    if Config.CANCEL_ON_FULL_CLOSE_BELOW_FVG and last_close < setup.zone_low:
+        return {"action": "CANCEL", "reason": "close_below_entry_zone", "confirmation": None}
 
     # 2) إبطال: انكسار قاع الـsweep نفسه (الفرضية لم تعد صالحة)
     if Config.CANCEL_ON_SWEEP_LOW_INVALIDATED and last_close < setup.sweep_low:
