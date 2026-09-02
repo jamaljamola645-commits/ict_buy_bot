@@ -2,7 +2,8 @@
 signal_engine.py
 =================
 المنسّق (orchestrator) الذي يربط كل الطبقات معًا:
-  1) scan_symbol_for_new_setup(): يبحث عن Sweep -> Displacement -> Fresh FVG جديدة على رمز واحد.
+  1) scan_symbol_for_new_setup(): يبحث عن Sweep -> Displacement -> منطقة دخول
+     (FVG ثم Order Block ثم OTE، انظر entry_zones.py) جديدة على رمز واحد.
   2) check_hard_gates(): يتحقق من الشروط الإلزامية الثمانية (NO TRADE إذا فشل أي منها).
   3) build_signal(): يبني إشارة الشراء النهائية (SL/TP/Net RR/EV/Score) بعد تفعيل الدخول.
 """
@@ -12,7 +13,7 @@ from config import Config
 from indicators import atr
 from liquidity_sweep import find_liquidity_sweep
 from displacement import find_displacement
-from fvg import find_fresh_fvg
+from entry_zones import find_entry_zone
 from risk_engine import find_opposing_liquidity, compute_net_rr, compute_expected_value
 from scoring import (
     compute_quality_score,
@@ -20,7 +21,7 @@ from scoring import (
     score_htf_trend,
     score_liquidity_sweep,
     score_displacement,
-    score_fvg_quality,
+    score_entry_zone_quality,
     score_volume,
     score_momentum,
     score_execution_quality,
@@ -29,8 +30,9 @@ from scoring import (
 
 def scan_symbol_for_new_setup(df_15m) -> dict | None:
     """
-    يبحث عن setup جديد (sweep + displacement + fresh FVG) بدون النظر بعد إلى
-    شروط السوق العامة/جودة الأصل (تلك تُفحص كـ hard gates بشكل منفصل).
+    يبحث عن setup جديد (sweep + displacement + منطقة دخول طازجة) بدون النظر
+    بعد إلى شروط السوق العامة/جودة الأصل (تلك تُفحص كـ hard gates بشكل منفصل).
+    منطقة الدخول تُختار بأولوية FVG -> Order Block -> OTE (انظر entry_zones.py).
     """
     atr14 = atr(df_15m, 14)
 
@@ -42,8 +44,8 @@ def scan_symbol_for_new_setup(df_15m) -> dict | None:
     if not displacement:
         return None
 
-    fvg = find_fresh_fvg(df_15m, displacement["displacement_idx"])
-    if not fvg or not fvg["fresh"]:
+    zone = find_entry_zone(df_15m, sweep, displacement)
+    if not zone:
         return None
 
     atr_val = float(atr14.iloc[displacement["displacement_idx"]])
@@ -51,7 +53,7 @@ def scan_symbol_for_new_setup(df_15m) -> dict | None:
     return {
         "sweep": sweep,
         "displacement": displacement,
-        "fvg": fvg,
+        "zone": zone,
         "atr_val": atr_val,
         "atr_series": atr14,
     }
@@ -63,7 +65,7 @@ def check_hard_gates(
     asset_quality: dict,
     sweep: dict | None,
     displacement: dict | None,
-    fvg: dict | None,
+    zone: dict | None,
     net_rr: float | None,
 ) -> dict:
     gates = {
@@ -73,7 +75,7 @@ def check_hard_gates(
         "htf_bullish_structure": bool(htf_bias.get("trend_ok")),
         "valid_liquidity_sweep": sweep is not None,
         "valid_displacement": displacement is not None,
-        "fresh_fvg": bool(fvg and fvg.get("fresh")),
+        "fresh_entry_zone": bool(zone and zone.get("fresh")),
         "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_NET_RR),
     }
     return {"passed": all(gates.values()), "gates": gates}
@@ -92,7 +94,7 @@ def build_signal(
     rvol_val: float | None,
     sweep: dict,
     displacement: dict,
-    fvg: dict,
+    zone: dict,
     confirmation: dict | None,
 ) -> dict:
     """
@@ -115,7 +117,7 @@ def build_signal(
         execution_impact_pct=asset_quality.get("impact_pct", 0.0),
     )
 
-    hard = check_hard_gates(regime, htf_bias, asset_quality, sweep, displacement, fvg, net_rr)
+    hard = check_hard_gates(regime, htf_bias, asset_quality, sweep, displacement, zone, net_rr)
     if not hard["passed"]:
         return {"rejected": True, "reason": "hard_gate_failed", "hard_gates": hard, "net_rr": net_rr}
 
@@ -128,7 +130,7 @@ def build_signal(
         "htf_trend": score_htf_trend(htf_bias),
         "liquidity_sweep": score_liquidity_sweep(sweep),
         "displacement": score_displacement(displacement),
-        "fvg_quality": score_fvg_quality(fvg, atr_val),
+        "entry_zone_quality": score_entry_zone_quality(zone, atr_val),
         "volume": score_volume(rvol_val),
         "momentum": (
             score_momentum(
@@ -166,6 +168,7 @@ def build_signal(
         "sweep_penetration_atr": sweep["penetration_atr"],
         "displacement_body_atr": displacement["body_atr_ratio"],
         "rvol": rvol_val,
+        "entry_zone_type": zone.get("type", "FVG"),
         "btc_regime_status": (
             "SHOCK" if regime.get("shock")
             else ("OK" if regime.get("trend_ok") and regime.get("vol_regime_ok") else "NOT_ACCEPTABLE")
