@@ -5,8 +5,8 @@ telegram_notifier.py
 لوحة تحكم حيّة بدل الاعتماد على قراءة bot_state.json يدويًا:
 
   🆕 setup جديد          -> send_new_setup()
-  ✅ إشارة شراء مُفعّلة   -> send_signal()      (موجودة مسبقًا، بدون تغيير في الشكل)
-  ⚠️ وصل للدخول لكن رُفض -> send_rejected()     (حالة جديدة: retracement تحقق لكن hard gate/score فشل)
+  ✅ إشارة شراء مُفعّلة   -> send_signal()
+  ⚠️ وصل للدخول لكن رُفض -> send_rejected()
   ❌ إلغاء الـsetup       -> send_cancel()
   ⏰ انتهاء صلاحية الـsetup -> send_expire()
   📊 ملخص دوري            -> send_cycle_summary()
@@ -29,15 +29,16 @@ class TelegramNotifier:
         self.state_chat_id = state_chat_id
         self.api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
 
-    def send_text(self, text: str) -> bool:
-        if not self.bot_token or not self.chat_id:
-            log.warning("Telegram غير مُهيأ (TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID فارغة) -- تم تجاوز الإرسال.")
+    def send_text(self, chat_id: str, text: str) -> bool:
+        """إرسال رسالة إلى معرف محدد."""
+        if not self.bot_token or not chat_id:
+            log.warning("Telegram غير مُهيأ (توكن أو معرف مفقود) -- تم تجاوز الإرسال.")
             log.info(f"[Telegram-disabled] {text}")
             return False
         try:
             resp = requests.post(
                 self.api_url,
-                data={"chat_id": self.chat_id, "text": text, "parse_mode": "HTML"},
+                data={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
                 timeout=10,
             )
             resp.raise_for_status()
@@ -47,10 +48,10 @@ class TelegramNotifier:
             return False
 
     # ------------------------------------------------------------------
-    # 🟢 إشارة شراء نهائية مقبولة (كما كانت سابقًا، بدون تغيير في الشكل)
+    # 🟢 إشارة شراء نهائية مقبولة (ترسل إلى قروب الإشارات)
     # ------------------------------------------------------------------
     def send_signal(self, signal: dict) -> bool:
-        return self.send_text(self._format_signal(signal))
+        return self.send_text(self.signal_chat_id, self._format_signal(signal))
 
     @staticmethod
     def _format_signal(s: dict) -> str:
@@ -80,7 +81,7 @@ class TelegramNotifier:
         )
 
     # ------------------------------------------------------------------
-    # 🆕 setup جديد (بانتظار الارتداد داخل الـFVG)
+    # 🆕 setup جديد (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
     def send_new_setup(self, symbol: str, setup, sweep: dict | None = None, displacement: dict | None = None) -> bool:
         extra = ""
@@ -96,30 +97,31 @@ class TelegramNotifier:
             f"{extra}\n"
             f"⏳ ينتظر الارتداد (حتى {setup.expires_after_candles} شموع)"
         )
-        return self.send_text(text)
+        return self.send_text(self.state_chat_id, text)
 
     # ------------------------------------------------------------------
-    # ❌ إلغاء / ⏰ انتهاء صلاحية
+    # ❌ إلغاء / ⏰ انتهاء صلاحية (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
     def send_cancel(self, symbol: str, reason_ar: str) -> bool:
-        return self.send_text(f"❌ <b>{symbol}</b>: تم الإلغاء\nالسبب: {reason_ar}")
+        return self.send_text(self.state_chat_id, f"❌ <b>{symbol}</b>: تم الإلغاء\nالسبب: {reason_ar}")
 
     def send_expire(self, symbol: str, reason_ar: str) -> bool:
-        return self.send_text(f"⏰ <b>{symbol}</b>: انتهت الصلاحية\n{reason_ar}")
+        return self.send_text(self.state_chat_id, f"⏰ <b>{symbol}</b>: انتهت الصلاحية\n{reason_ar}")
 
     # ------------------------------------------------------------------
-    # ⚠️ تحقق الـretracement لكن رُفضت الإشارة (hard gate / EV / score)
+    # ⚠️ تحقق الـretracement لكن رُفضت الإشارة (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
     def send_rejected(self, symbol: str, reason_ar: str, details: str = "") -> bool:
         text = f"⚠️ <b>{symbol}</b>: وصل السعر لمنطقة الدخول لكن رُفضت الإشارة\nالسبب: {reason_ar}"
         if details:
             text += f"\n({details})"
-        return self.send_text(text)
+        return self.send_text(self.state_chat_id, text)
 
     # ------------------------------------------------------------------
-    # 📊 ملخص دوري (نهاية كل دورة مسح)
+    # 📊 ملخص دوري (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
     def send_cycle_summary(self, pending_count: int, cooldown_count: int) -> bool:
         return self.send_text(
+            self.state_chat_id,
             f"📊 عدد الصفقات قيد المراقبة: {pending_count} | عدد العملات في كول داون: {cooldown_count}"
         )
