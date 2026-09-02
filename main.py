@@ -21,10 +21,8 @@ main.py
 
   3) خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render).
 
-  4) منطق التأكيد الجديد (Rejection Wick و Micro MSS) بدلاً من RSI/EMA.
-
-تشغيل: python3 main.py
-متطلبات البيئة: انظر .env.example
+  4) مناطق الدخول المتعددة (FVG → Order Block → OTE) ومنطق التأكيد الجديد
+     (Rejection Wick و Micro MSS) بدلاً من RSI/EMA.
 """
 
 from __future__ import annotations
@@ -101,10 +99,9 @@ CYCLE_SUMMARY_INTERVAL_CYCLES = getattr(Config, "CYCLE_SUMMARY_INTERVAL_CYCLES",
 
 # ترجمة أسباب الإلغاء/الانتهاء/الرفض إلى نص عربي مفهوم لرسائل Telegram
 CANCEL_REASONS_AR = {
-    "close_below_fvg": "إغلاق شمعة كامل تحت الـFVG",
+    "close_below_entry_zone": "إغلاق شمعة كامل تحت منطقة الدخول (FVG/OB/OTE)",
     "sweep_low_invalidated": "انكسار قاع الـSweep",
 }
-# ✅ النسخة الجديدة (مع سبب التأكيد الجديد)
 EXPIRE_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر إلى منطقة الدخول خلال المدة المسموحة",
     "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد (لا Rejection Wick ولا Micro MSS) قبل انتهاء الصلاحية",
@@ -221,10 +218,18 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 )
 
                 sweep_fallback = {"swing_low": setup.swing_low, "sweep_low": setup.sweep_low, "penetration_atr": None}
+                # نعيد استخراج تفاصيل sweep/displacement/zone الأصلية عبر إعادة المسح
+                # (لضمان تطابق الأرقام المستخدمة في التسجيل مع تلك المخزّنة وقت الاكتشاف)
                 detection = scan_symbol_for_new_setup(df_15m)
                 sweep_full = detection["sweep"] if detection else sweep_fallback
                 displacement_full = detection["displacement"] if detection else {"body_atr_ratio": 0}
-                fvg_full = detection["fvg"] if detection else {"fresh": True, "fvg_low": setup.fvg_low, "fvg_high": setup.fvg_high}
+                zone_fallback = {
+                    "type": setup.zone_type,
+                    "zone_low": setup.zone_low,
+                    "zone_high": setup.zone_high,
+                    "fresh": True,
+                }
+                zone_full = detection["zone"] if detection else zone_fallback
 
                 signal = build_signal(
                     symbol=symbol,
@@ -239,7 +244,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     rvol_val=None,
                     sweep=sweep_full,
                     displacement=displacement_full,
-                    fvg=fvg_full,
+                    zone=zone_full,
                     confirmation=result["confirmation"],
                 )
 
@@ -278,11 +283,11 @@ def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: 
                 continue
 
             setup = create_pending_setup(
-                symbol, detection["sweep"], detection["fvg"], detection["atr_val"], now_ts=time.time()
+                symbol, detection["sweep"], detection["zone"], detection["atr_val"], now_ts=time.time()
             )
             state.add_pending_setup(setup)
             log.info(
-                f"{symbol}: setup جديد -> entry={setup.entry_price:.6f} sl={setup.sl:.6f} "
+                f"{symbol}: setup جديد ({setup.zone_type}) -> entry={setup.entry_price:.6f} sl={setup.sl:.6f} "
                 f"(sweep penetration={detection['sweep']['penetration_atr']:.2f} ATR, "
                 f"displacement={detection['displacement']['body_atr_ratio']:.2f} ATR)"
             )
