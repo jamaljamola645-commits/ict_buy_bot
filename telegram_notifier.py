@@ -23,9 +23,10 @@ log = logging.getLogger("ICT-Buy-Bot.telegram")
 
 
 class TelegramNotifier:
-    def __init__(self, bot_token: str, chat_id: str):
+    def __init__(self, bot_token: str, signal_chat_id: str, state_chat_id: str):
         self.bot_token = bot_token
-        self.chat_id = chat_id
+        self.signal_chat_id = signal_chat_id
+        self.state_chat_id = state_chat_id
         self.api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
 
     def send_text(self, text: str) -> bool:
