@@ -4,11 +4,16 @@ market_regime.py
 الطبقة 0: هل بيئة السوق (BTC) تسمح أصلًا بالبحث عن صفقات Long؟
 
 يُنتج:
-- trend_ok       : اتجاه BTC صاعد (EMA200/EMA50/slope/RSI)
-- vol_regime_ok  : تقلب BTC ضمن نطاق صحي (percentile 20-85 آخر 30 يوم)
-- vol_percentile : قيمة الـpercentile نفسها (تُستخدم لاحقًا في التسجيل)
-- shock          : True إذا كان السوق في حالة صدمة -> NO NEW LONGS فورًا
-- shock_reasons  : قائمة أسباب الصدمة (لأغراض logging/تشخيص)
+- trend_ok           : اتجاه BTC صاعد (EMA200/EMA50/slope/RSI)
+- trend_fail_reasons : أسباب فشل trend_ok تحديدًا (تشخيص فقط) - جديد
+- vol_regime_ok      : تقلب BTC ضمن نطاق صحي (percentile 20-85 آخر 30 يوم)
+- vol_percentile     : قيمة الـpercentile نفسها
+- vol_window_bars    : عدد الشموع الفعلي المستخدم لحساب الـpercentile - جديد
+                        (قد يكون أقل من 720 إذا كانت البيانات المتاحة أقل؛
+                        rolling_percentile تُقلّص النافذة تلقائيًا ولا تُرجع NaN لهذا السبب)
+- vol_fail_reason    : سبب فشل vol_regime_ok إن فشل (منخفض جدًا/مرتفع جدًا/NaN) - جديد
+- shock              : True إذا كان السوق في حالة صدمة -> NO NEW LONGS فورًا
+- shock_reasons      : قائمة أسباب الصدمة
 """
 
 from __future__ import annotations
@@ -40,23 +45,46 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
     rsi14 = rsi(close, Config.BTC_RSI_PERIOD)
     atr14 = atr(btc_1h, 14)
 
-    trend_ok = bool(
-        close.iloc[-1] > ema_slow.iloc[-1]
-        and ema_fast.iloc[-1] > ema_slow.iloc[-1]
-        and (ema_fast.iloc[-1] - ema_fast.iloc[-2]) > 0
-        and rsi14.iloc[-1] > Config.BTC_RSI_MIN
-    )
+    price_above_slow = bool(close.iloc[-1] > ema_slow.iloc[-1])
+    fast_above_slow = bool(ema_fast.iloc[-1] > ema_slow.iloc[-1])
+    fast_slope_up = bool((ema_fast.iloc[-1] - ema_fast.iloc[-2]) > 0)
+    rsi_value = float(rsi14.iloc[-1]) if not pd.isna(rsi14.iloc[-1]) else None
+    rsi_ok = bool(rsi_value is not None and rsi_value > Config.BTC_RSI_MIN)
+
+    trend_ok = bool(price_above_slow and fast_above_slow and fast_slope_up and rsi_ok)
+
+    trend_fail_reasons = []
+    if not price_above_slow:
+        trend_fail_reasons.append("close_below_ema200")
+    if not fast_above_slow:
+        trend_fail_reasons.append("ema50_below_ema200")
+    if not fast_slope_up:
+        trend_fail_reasons.append("ema50_slope_down")
+    if not rsi_ok:
+        trend_fail_reasons.append(
+            f"rsi_below_min({rsi_value:.2f}<={Config.BTC_RSI_MIN})" if rsi_value is not None else "rsi_nan"
+        )
 
     # --- Volatility regime ---
     atr_pct_series = atr14 / close
-    lookback_bars = Config.VOL_LOOKBACK_DAYS * 24  # bars 1H في اليوم
+    lookback_bars = Config.VOL_LOOKBACK_DAYS * 24
     vol_percentile = rolling_percentile(atr_pct_series, lookback_bars)
+    vol_window_bars = min(lookback_bars, len(atr_pct_series))
     vol_regime_ok = (
         not pd.isna(vol_percentile)
         and Config.VOL_PCTL_LOW <= vol_percentile <= Config.VOL_PCTL_HIGH
     )
 
-    # --- Shock detection ---
+    vol_fail_reason = None
+    if not vol_regime_ok:
+        if pd.isna(vol_percentile):
+            vol_fail_reason = "vol_percentile_nan"
+        elif vol_percentile < Config.VOL_PCTL_LOW:
+            vol_fail_reason = f"volatility_too_low(pctl={vol_percentile:.1f})"
+        else:
+            vol_fail_reason = f"volatility_too_high(pctl={vol_percentile:.1f})"
+
+    # --- Shock detection --- (بدون أي تغيير في المنطق الأصلي)
     shock_reasons = []
 
     returns = close.pct_change()
@@ -91,10 +119,13 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
 
     return {
         "trend_ok": trend_ok,
+        "trend_fail_reasons": trend_fail_reasons,
         "vol_regime_ok": vol_regime_ok,
         "vol_percentile": vol_percentile,
+        "vol_window_bars": vol_window_bars,
+        "vol_fail_reason": vol_fail_reason,
         "shock": shock,
         "shock_reasons": shock_reasons,
-        "rsi": float(rsi14.iloc[-1]) if not pd.isna(rsi14.iloc[-1]) else None,
+        "rsi": rsi_value,
         "close": float(close.iloc[-1]),
     }
