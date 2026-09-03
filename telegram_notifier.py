@@ -220,17 +220,17 @@ class TelegramNotifier:
         """معالجة الأمر واستدعاء الدالة المناسبة."""
         # التأكد من أن الرسالة من مجموعة المتابعة (أو من أي مكان حيث يوجد البوت)
         # نرسل الرد إلى نفس chat_id الذي أرسل منه الأمر.
-        if text == "/regime":
+        if text.startswith == "/regime":
             if self._last_regime:
                 self.send_text(str(chat_id), self._format_regime_text(self._last_regime))
             else:
                 self.send_text(str(chat_id), "⚠️ لا توجد بيانات Regime متاحة حالياً (انتظر دورة مسح كاملة).")
-        elif text == "/breadth":
+        elif text.startswith == "/breadth":
             if self._last_breadth:
                 self.send_text(str(chat_id), self._format_breadth_text(self._last_breadth))
             else:
                 self.send_text(str(chat_id), "⚠️ لا توجد بيانات Breadth متاحة حالياً (انتظر دورة مسح كاملة).")
-        elif text == "/watch":
+        elif text.startswith == "/watch":
             self.send_text(
                 str(chat_id),
                 f"📊 عدد الصفقات قيد المراقبة: {self._last_pending} | عدد العملات في كول داون: {self._last_cooldown}"
