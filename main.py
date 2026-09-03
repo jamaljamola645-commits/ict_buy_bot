@@ -24,8 +24,7 @@ main.py
   4) مناطق الدخول المتعددة (FVG → Order Block → OTE) ومنطق التأكيد الجديد
      (Rejection Wick و Micro MSS) بدلاً من RSI/EMA.
 
-  5) تقارير حالة دورية تُرسل إلى قروب المتابعة: BTC Regime و Market Breadth
-     بعد كل دورة مسح، لمراقبة صحة البوت وحالة السوق لحظة بلحظة.
+  5) أوامر Telegram التفاعلية: /regime, /breadth, /watch – تُطلب يدوياً بدلاً من الإرسال التلقائي.
 """
 
 from __future__ import annotations
@@ -310,13 +309,11 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
     regime = compute_btc_regime(btc_1h)
     
-    # ✅ إرسال تقرير BTC Regime إلى قروب المتابعة
-    notifier.send_regime_status(regime)
-    
     if regime["shock"]:
         log.info(f"SHOCK regime ({regime['shock_reasons']}) -> NO NEW LONGS هذه الدورة.")
         update_pending_setups(exchange, state, notifier, regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, df_15m_cache, cache)
-        _maybe_send_cycle_summary(state, notifier, cache)
+        # تحديث الحالة المخزنة للرد على الأوامر
+        notifier.update_state(regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, 0, 0)
         return
     if not regime["trend_ok"] or not regime["vol_regime_ok"]:
         log.info("BTC regime غير مقبول -> تخطي البحث عن setups جديدة هذه الدورة.")
@@ -327,9 +324,6 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
 
     breadth = get_or_refresh_breadth(exchange, universe, cache)
     log.info(f"Market Breadth: {breadth['breadth_pct']:.1f}% ({breadth['status']})")
-    
-    # ✅ إرسال تقرير Market Breadth إلى قروب المتابعة
-    notifier.send_breadth_status(breadth)
 
     # 2) تحديث الـpending setups أولًا (بغض النظر عن السماح بصفقات جديدة)
     update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
@@ -342,16 +336,11 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
             high_quality_only = breadth["breadth_pct"] < Config.BREADTH_STRONG_MIN
             scan_for_new_setups(exchange, state, notifier, universe, high_quality_only, df_15m_cache)
 
-    _maybe_send_cycle_summary(state, notifier, cache)
-
-
-def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
-    if cache.cycle_count % max(1, CYCLE_SUMMARY_INTERVAL_CYCLES) != 0:
-        return
-    now = time.time()
+    # تحديث الحالة المخزنة للرد على الأوامر (بعد كل التحديثات)
     pending_count = len(state.data.get("pending_setups", {}))
+    now = time.time()
     cooldown_count = sum(1 for exp in state.data.get("sent_signals", {}).values() if exp > now)
-    notifier.send_cycle_summary(pending_count, cooldown_count)
+    notifier.update_state(regime, breadth, pending_count, cooldown_count)
 
 
 def main():
@@ -362,6 +351,11 @@ def main():
     state_chat = Config.TELEGRAM_STATE_CHAT_ID
     
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
+    
+    # بدء الاستماع للأوامر عبر Telegram
+    notifier.start_polling()
+    log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch)")
+    
     state = StateStore(Config.STATE_FILE)
     cache = RuntimeCache()
 
