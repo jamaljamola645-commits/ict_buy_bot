@@ -1,16 +1,8 @@
 """
 telegram_notifier.py
 =====================
-إرسال كل أحداث دورة حياة الـsetup إلى Telegram، بحيث تصبح مجموعة المتابعة
-لوحة تحكم حيّة بدل الاعتماد على قراءة bot_state.json يدويًا:
-
-  🆕 setup جديد          -> send_new_setup()
-  ✅ إشارة شراء مُفعّلة   -> send_signal()
-  ⚠️ وصل للدخول لكن رُفض -> send_rejected()
-  ❌ إلغاء الـsetup       -> send_cancel()
-  ⏰ انتهاء صلاحية الـsetup -> send_expire()
-  📊 ملخص دوري            -> send_cycle_summary()
-  📈 تقارير الحالة        -> send_regime_status(), send_breadth_status(), ... (جديد)
+إرسال كل أحداث دورة حياة الـsetup إلى Telegram، بالإضافة إلى استقبال الأوامر
+والرد عليها (/regime, /breadth, /watch) عبر Polling.
 
 ملف bot_state.json المحلي يبقى موجودًا كنسخة احتياطية (يُدار في state_store.py
 دون أي تغيير) -- هذا الملف فقط يضيف قناة الإشعارات الحيّة فوقه.
@@ -19,6 +11,9 @@ telegram_notifier.py
 from __future__ import annotations
 import logging
 import requests
+import time
+import threading
+from typing import Optional
 
 log = logging.getLogger("ICT-Buy-Bot.telegram")
 
@@ -29,6 +24,16 @@ class TelegramNotifier:
         self.signal_chat_id = signal_chat_id
         self.state_chat_id = state_chat_id
         self.api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+        self.get_updates_url = f"https://api.telegram.org/bot{bot_token}/getUpdates"
+        
+        # تخزين آخر القيم للرد على الأوامر
+        self._last_regime: Optional[dict] = None
+        self._last_breadth: Optional[dict] = None
+        self._last_pending: int = 0
+        self._last_cooldown: int = 0
+        self._offset: int = 0
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
 
     def send_text(self, chat_id: str, text: str) -> bool:
         """إرسال رسالة إلى معرف محدد."""
@@ -119,7 +124,7 @@ class TelegramNotifier:
         return self.send_text(self.state_chat_id, text)
 
     # ------------------------------------------------------------------
-    # 📊 ملخص دوري (ترسل إلى قروب المتابعة)
+    # 📊 ملخص دوري (ترسل إلى قروب المتابعة) – سيتم استدعاؤها من main.py
     # ------------------------------------------------------------------
     def send_cycle_summary(self, pending_count: int, cooldown_count: int) -> bool:
         return self.send_text(
@@ -128,9 +133,8 @@ class TelegramNotifier:
         )
 
     # ------------------------------------------------------------------
-    # 📈 تقارير الحالة الجديدة (ترسل إلى قروب المتابعة)
+    # 📈 تقارير الحالة الجديدة (للإرسال الفوري)
     # ------------------------------------------------------------------
-
     def send_regime_status(self, regime: dict) -> bool:
         """تقرير حالة سوق البيتكوين (BTC Regime)."""
         trend_ok = regime.get("trend_ok", False)
@@ -169,113 +173,102 @@ class TelegramNotifier:
         )
         return self.send_text(self.state_chat_id, text)
 
-    def send_asset_quality_status(self, symbol: str, quality: dict) -> bool:
-        """تقرير جودة الأصل (Asset Quality)."""
-        passed = quality.get("passed", False)
-        checks = quality.get("checks", {})
-        text = f"📊 <b>{symbol} - Asset Quality</b>\n"
-        for key, val in checks.items():
-            icon = "✅" if val else "❌"
-            text += f"{icon} {key}: {val}\n"
-        text += f"📌 النتيجة: {'✅ مقبول' if passed else '❌ مرفوض'}"
-        return self.send_text(self.state_chat_id, text)
+    # ------------------------------------------------------------------
+    # 🧠 تحديث الحالة المخزنة للرد على الأوامر (يُستدعى من main.py)
+    # ------------------------------------------------------------------
+    def update_state(self, regime: dict, breadth: dict, pending: int, cooldown: int) -> None:
+        """يحتفظ بآخر القيم للرد على الأوامر."""
+        self._last_regime = regime
+        self._last_breadth = breadth
+        self._last_pending = pending
+        self._last_cooldown = cooldown
 
-    def send_htf_status(self, symbol: str, htf: dict) -> bool:
-        """تقرير الاتجاه على 4 ساعات (HTF Bias)."""
-        trend_ok = htf.get("trend_ok", False)
-        rsi_val = htf.get("rsi_value")
-        rsi_str = f"{rsi_val:.2f}" if rsi_val is not None else "N/A"
-        rsi_sweet = htf.get("rsi_in_sweet_range", False)
-        text = (
-            f"📊 <b>{symbol} - HTF Bias (4H)</b>\n"
-            f"✅ Trend: {'OK' if trend_ok else 'FAIL'}\n"
-            f"📈 RSI: {rsi_str} {'(in sweet range)' if rsi_sweet else ''}"
-        )
-        return self.send_text(self.state_chat_id, text)
+    # ------------------------------------------------------------------
+    # 📡 استقبال الأوامر عبر Polling
+    # ------------------------------------------------------------------
+    def start_polling(self) -> None:
+        """تشغيل خيط الاستماع للأوامر في الخلفية."""
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._poll_updates, daemon=True)
+        self._thread.start()
+        log.info("🔄 بدأ Polling للاستماع لأوامر Telegram")
 
-    def send_sweep_status(self, symbol: str, sweep: dict | None) -> bool:
-        """تقرير Liquidity Sweep."""
-        if sweep is None:
-            text = f"📊 <b>{symbol} - Liquidity Sweep</b>\n❌ لم يتم العثور على Sweep"
-            return self.send_text(self.state_chat_id, text)
-
-        swing_low = sweep.get("swing_low")
-        sweep_low = sweep.get("sweep_low")
-        penetration = sweep.get("penetration_atr")
-        text = (
-            f"📊 <b>{symbol} - Liquidity Sweep</b>\n"
-            f"✅ Swing Low: {swing_low:.6f}\n"
-            f"✅ Sweep Low: {sweep_low:.6f}\n"
-            f"✅ Penetration: {penetration:.2f} ATR"
-        )
-        return self.send_text(self.state_chat_id, text)
-
-    def send_displacement_status(self, symbol: str, displacement: dict | None) -> bool:
-        """تقرير Displacement."""
-        if displacement is None:
-            text = f"📊 <b>{symbol} - Displacement</b>\n❌ لم يتم العثور على Displacement"
-            return self.send_text(self.state_chat_id, text)
-
-        body_ratio = displacement.get("body_atr_ratio")
-        minor_high = displacement.get("minor_swing_high")
-        text = (
-            f"📊 <b>{symbol} - Displacement</b>\n"
-            f"✅ Body ATR Ratio: {body_ratio:.2f}\n"
-            f"✅ Minor Swing High broken: {minor_high:.6f}"
-        )
-        return self.send_text(self.state_chat_id, text)
-
-    def send_zone_status(self, symbol: str, zone: dict | None) -> bool:
-        """تقرير منطقة الدخول (Entry Zone)."""
-        if zone is None:
-            text = f"📊 <b>{symbol} - Entry Zone</b>\n❌ لم يتم العثور على منطقة دخول صالحة"
-            return self.send_text(self.state_chat_id, text)
-
-        zone_type = zone.get("type", "UNKNOWN")
-        zone_low = zone.get("zone_low")
-        zone_high = zone.get("zone_high")
-        fresh = zone.get("fresh", False)
-        text = (
-            f"📊 <b>{symbol} - Entry Zone</b>\n"
-            f"✅ Type: {zone_type}\n"
-            f"✅ Range: {zone_low:.6f} - {zone_high:.6f}\n"
-            f"✅ Fresh: {'نعم' if fresh else 'لا'}"
-        )
-        return self.send_text(self.state_chat_id, text)
-
-    def send_confirmation_status(self, symbol: str, confirmation: dict | None) -> bool:
-        """تقرير التأكيد النهائي (Confirmation)."""
-        if confirmation is None:
-            text = f"📊 <b>{symbol} - Confirmation</b>\n⏳ في انتظار التأكيد"
-            return self.send_text(self.state_chat_id, text)
-
-        method = confirmation.get("method")
-        rejection = confirmation.get("rejection_wick", {})
-        micro_mss = confirmation.get("micro_mss", {})
-        text = f"📊 <b>{symbol} - Confirmation</b>\n"
-        if method:
-            text += f"✅ تم التأكيد عبر: {method}\n"
-            if method == "rejection_wick":
-                text += (
-                    f"   Lower Wick Ratio: {rejection.get('lower_wick_ratio', 0):.2f}\n"
-                    f"   Close Position: {rejection.get('close_position', 0):.2f}"
+    def _poll_updates(self) -> None:
+        """حلقة لا نهائية لجلب الرسائل الجديدة ومعالجتها."""
+        while self._running:
+            try:
+                resp = requests.get(
+                    self.get_updates_url,
+                    params={"offset": self._offset, "timeout": 10},
+                    timeout=15,
                 )
-            elif method == "micro_mss":
-                text += f"   Micro High: {micro_mss.get('micro_high', 'N/A')}"
-        else:
-            text += "❌ لم يتأكد السعر (لا Rejection Wick ولا Micro MSS)"
-        return self.send_text(self.state_chat_id, text)
+                resp.raise_for_status()
+                data = resp.json()
+                if data.get("ok"):
+                    for update in data.get("result", []):
+                        self._offset = update["update_id"] + 1
+                        message = update.get("message")
+                        if message and message.get("text"):
+                            self._handle_command(message["text"], message["chat"]["id"])
+            except Exception as e:
+                log.error(f"خطأ في Polling: {e}")
+            time.sleep(3)  # انتظار 3 ثوانٍ بين كل طلب
 
-    def send_economics_status(self, symbol: str, signal: dict) -> bool:
-        """تقرير الاقتصاديات (Net RR, EV, Score)."""
-        net_rr = signal.get("net_rr", 0.0)
-        ev = signal.get("ev", 0.0)
-        score = signal.get("score", 0)
-        rating = signal.get("rating", "INVALID")
-        text = (
-            f"📊 <b>{symbol} - Trade Economics</b>\n"
-            f"📈 Net RR: {net_rr:.2f}\n"
-            f"📈 Expected Value: {ev:.3f}R\n"
-            f"🏆 Score: {score} ({rating})"
+    def _handle_command(self, text: str, chat_id: int) -> None:
+        """معالجة الأمر واستدعاء الدالة المناسبة."""
+        # التأكد من أن الرسالة من مجموعة المتابعة (أو من أي مكان حيث يوجد البوت)
+        # نرسل الرد إلى نفس chat_id الذي أرسل منه الأمر.
+        if text == "/regime":
+            if self._last_regime:
+                self.send_text(str(chat_id), self._format_regime_text(self._last_regime))
+            else:
+                self.send_text(str(chat_id), "⚠️ لا توجد بيانات Regime متاحة حالياً (انتظر دورة مسح كاملة).")
+        elif text == "/breadth":
+            if self._last_breadth:
+                self.send_text(str(chat_id), self._format_breadth_text(self._last_breadth))
+            else:
+                self.send_text(str(chat_id), "⚠️ لا توجد بيانات Breadth متاحة حالياً (انتظر دورة مسح كاملة).")
+        elif text == "/watch":
+            self.send_text(
+                str(chat_id),
+                f"📊 عدد الصفقات قيد المراقبة: {self._last_pending} | عدد العملات في كول داون: {self._last_cooldown}"
+            )
+
+    @staticmethod
+    def _format_regime_text(regime: dict) -> str:
+        trend_ok = regime.get("trend_ok", False)
+        vol_ok = regime.get("vol_regime_ok", False)
+        shock = regime.get("shock", False)
+        reasons = regime.get("trend_fail_reasons", [])
+        vol_reason = regime.get("vol_fail_reason", "OK")
+        vol_pct = regime.get("vol_percentile")
+        vol_pct_str = f"{vol_pct:.1f}" if vol_pct is not None else "N/A"
+
+        text = f"📊 <b>BTC Regime</b>\n"
+        text += f"✅ Trend: {'OK' if trend_ok else 'FAIL'}"
+        if reasons:
+            text += f"\n   ❌ أسباب الفشل: {', '.join(reasons)}"
+        text += f"\n✅ Volatility: {'OK' if vol_ok else 'FAIL'}"
+        if not vol_ok and vol_reason != "OK":
+            text += f"\n   ❌ السبب: {vol_reason} (pctl={vol_pct_str})"
+        else:
+            text += f" (pctl={vol_pct_str})"
+        text += f"\n✅ Shock: {'❌ YES (ممنوع الدخول)' if shock else '✅ NO (آمن)'}"
+        if shock:
+            shock_reasons = regime.get("shock_reasons", [])
+            if shock_reasons:
+                text += f"\n   ⚠️ أسباب الصدمة: {', '.join(shock_reasons)}"
+        text += f"\n📌 RSI: {regime.get('rsi', 'N/A')} | Close: {regime.get('close', 'N/A')}"
+        return text
+
+    @staticmethod
+    def _format_breadth_text(breadth: dict) -> str:
+        pct = breadth.get("breadth_pct", 0.0)
+        status = breadth.get("status", "UNKNOWN")
+        return (
+            f"📊 <b>Market Breadth</b>\n"
+            f"📈 النسبة: {pct:.1f}%\n"
+            f"📌 الحالة: {status}"
         )
-        return self.send_text(self.state_chat_id, text)
