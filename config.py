@@ -153,14 +153,14 @@ class Config:
     #
     # 1) Rejection Wick: ذيل سفلي طويل + إغلاق في الجزء العلوي من الشمعة
     #    (رفض فوري للسعر عند منطقة الدخول، في نفس لحظة اللمس).
-    REJECTION_WICK_MIN_RATIO = 0.50       # الذيل السفلي >= 50% من مدى الشمعة
+    REJECTION_WICK_MIN_RATIO = 0.40       # الذيل السفلي >= 50% من مدى الشمعة
     REJECTION_CLOSE_POSITION_MIN = 0.60   # الإغلاق يقع في أعلى 40% من مدى الشمعة
     #
     # 2) Micro Market Structure Shift (MSS): كسر أعلى قمة محلية جدًا خلال آخر
     #    MICRO_MSS_LOOKBACK شمعة فقط (نافذة أصغر بكثير من MINOR_SWING_LOOKBACK
     #    المستخدمة في الـdisplacement) -- يلتقط بداية الانعكاس داخل منطقة
     #    الـFVG نفسها دون انتظار تراكم بيانات مؤشر.
-    MICRO_MSS_LOOKBACK = 3
+    MICRO_MSS_LOOKBACK = 4
 
     # ------------------------------------------------------------------
     # 10) Stop Loss
