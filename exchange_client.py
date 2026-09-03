@@ -13,6 +13,10 @@ exchange_client.py
      بدل الاستمرار بالمحاولة وتمديد مدة الحظر أكثر.
   3) تكرار طلبات لا داعي لها: عمر إدراج نفس الرمز (listing age) يُخزَّن مؤقتًا
      (cache) طوال عمر تشغيل العملية، فلا يُطلب أكثر من مرة واحدة لكل رمز.
+  4) الاعتماد على شمعة غير مكتملة (لم تُغلق بعد): fetch_ohlcv_df() تستبعد
+     دومًا الشمعة الجارية حاليًا عبر مقارنة زمنية فعلية، فلا يُبنى أي تحليل
+     (Sweep/Displacement/FVG-OB-OTE/Rejection Wick/Micro MSS...) على شكل شمعة
+     قد يتغيّر أو يختفي بالكامل قبل إغلاقها الفعلي.
 """
 
 from __future__ import annotations
@@ -115,7 +119,30 @@ class ExchangeClient:
         return self._markets
 
     def fetch_ohlcv_df(self, symbol: str, timeframe: str, limit: int = 300) -> pd.DataFrame:
-        raw = self._request(self.exchange.fetch_ohlcv, symbol, timeframe=timeframe, limit=limit)
+        """
+        يجلب `limit` شمعة مغلقة فقط (Closed Candles) -- الشمعة الجارية حاليًا
+        (لم تُغلق بعد) تُستبعد دومًا عبر مقارنة زمنية فعلية، وليس تخمينًا. كل
+        منطق التحليل في البوت (Sweep/Displacement/FVG-OB-OTE/Rejection Wick/
+        Micro MSS...) يفترض أن آخر شمعة في البيانات نهائية الشكل؛ الاعتماد
+        على شمعة غير مكتملة قد يُنتج إشارة تختفي فور تغيّر شكلها قبل إغلاقها.
+
+        الآلية: نطلب شمعة إضافية واحدة (limit+1)، ثم نتحقق زمنيًا (عبر
+        parse_timeframe + الوقت الحالي) هل آخر شمعة أُغلقت فعليًا؛ إن لم تكن
+        مُغلقة نستبعدها، ثم نُبقي فقط أحدث `limit` شمعة مغلقة -- فلا يتغيّر
+        حجم البيانات الذي تعتمد عليه بقية الحسابات (EMA/ATR/نوافذ البحث) بغض
+        النظر عن توقيت لحظة الطلب.
+        """
+        raw = self._request(self.exchange.fetch_ohlcv, symbol, timeframe=timeframe, limit=limit + 1)
+
+        if raw:
+            timeframe_ms = self.exchange.parse_timeframe(timeframe) * 1000
+            now_ms = self.exchange.milliseconds()
+            last_open_ms = raw[-1][0]
+            if now_ms < last_open_ms + timeframe_ms:
+                raw = raw[:-1]  # الشمعة الأخيرة لم تُغلق بعد -- استبعدها
+
+        raw = raw[-limit:]  # الإبقاء على أحدث `limit` شمعة مغلقة فقط، مهما كان توقيت الطلب
+
         df = pd.DataFrame(raw, columns=["timestamp", "open", "high", "low", "close", "volume"])
         df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
         df = df.set_index("timestamp")
