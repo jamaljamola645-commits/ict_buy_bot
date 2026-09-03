@@ -23,6 +23,9 @@ main.py
 
   4) مناطق الدخول المتعددة (FVG → Order Block → OTE) ومنطق التأكيد الجديد
      (Rejection Wick و Micro MSS) بدلاً من RSI/EMA.
+
+  5) تقارير حالة دورية تُرسل إلى قروب المتابعة: BTC Regime و Market Breadth
+     بعد كل دورة مسح، لمراقبة صحة البوت وحالة السوق لحظة بلحظة.
 """
 
 from __future__ import annotations
@@ -306,6 +309,10 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     # 0) BTC Regime
     btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
     regime = compute_btc_regime(btc_1h)
+    
+    # ✅ إرسال تقرير BTC Regime إلى قروب المتابعة
+    notifier.send_regime_status(regime)
+    
     if regime["shock"]:
         log.info(f"SHOCK regime ({regime['shock_reasons']}) -> NO NEW LONGS هذه الدورة.")
         update_pending_setups(exchange, state, notifier, regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, df_15m_cache, cache)
@@ -320,6 +327,9 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
 
     breadth = get_or_refresh_breadth(exchange, universe, cache)
     log.info(f"Market Breadth: {breadth['breadth_pct']:.1f}% ({breadth['status']})")
+    
+    # ✅ إرسال تقرير Market Breadth إلى قروب المتابعة
+    notifier.send_breadth_status(breadth)
 
     # 2) تحديث الـpending setups أولًا (بغض النظر عن السماح بصفقات جديدة)
     update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
