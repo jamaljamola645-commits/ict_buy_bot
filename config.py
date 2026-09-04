@@ -123,11 +123,12 @@ class Config:
     #   3) OTE (Optimal Trade Entry)  -- نطاق فيبوناتشي 61.8%-79%، fallback هندسي
     #      أخير لا يعتمد على تشكّل فجوة سعرية أو Order Block، فيُغطي حالات
     #      Sweep+Displacement صحيحة كانت ستُفقَد سابقًا لعدم وجود FVG.
-    ENTRY_ZONE_RATIO = 0.50           # نسبة الدخول داخل المنطقة المُختارة (FVG/OB)، 50% افتراضيًا
+    ENTRY_ZONE_RATIO = 0.50     # نسبة الدخول داخل المنطقة المُختارة (FVG/OB)، 50% افتراضيًا
     OB_LOOKBACK = 5                   # أقصى عدد شموع للبحث للخلف عن آخر شمعة هابطة قبل الـdisplacement
     OTE_FIB_SHALLOW = 0.618           # الحد الأعلى لمنطقة الـOTE (61.8% ارتداد)
     OTE_FIB_DEEP = 0.79               # الحد الأدنى لمنطقة الـOTE (79% ارتداد)
- 
+    OB_MIN_BODY_ATR = 0.15   # initial hypothesis -- يحتاج معايرة عبر backtest
+    
     SETUP_EXPIRY_CANDLES = 7          # 6-8 شموع بدون retracement -> expired
     CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
     CANCEL_ON_SWEEP_LOW_INVALIDATED = True
