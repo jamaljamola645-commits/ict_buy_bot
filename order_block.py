@@ -12,7 +12,7 @@ from __future__ import annotations
 from config import Config
 
 
-def find_order_block(df_15m, displacement_idx: int) -> dict | None:
+def find_order_block(df_15m, displacement_idx: int, atr14) -> dict | None:
     """
     يبحث للخلف من الشمعة السابقة مباشرة لـdisplacement_idx عن أقرب شمعة هابطة
     (Close < Open) ضمن نافذة قصيرة (OB_LOOKBACK شمعة). منطقة الـOrder Block =
@@ -22,27 +22,34 @@ def find_order_block(df_15m, displacement_idx: int) -> dict | None:
     lookback_start = max(0, displacement_idx - 1 - Config.OB_LOOKBACK)
 
     for i in range(displacement_idx - 1, lookback_start - 1, -1):
-        if i < 0:
-            break
         o = float(df_15m["open"].iloc[i])
         c = float(df_15m["close"].iloc[i])
-        if c < o:  # شمعة هابطة
-            zone_low = c
-            zone_high = o
+        if c >= o:  # ليست شمعة هابطة
+            continue
 
-            # فحص الامتلاء (fresh): هل نزل أي سعر لاحق (بعد الـdisplacement)
-            # إلى zone_low بالكامل -- نفس فلسفة فحص الامتلاء المستخدمة في fvg.py.
-            filled = False
-            for j in range(displacement_idx + 1, n):
-                if float(df_15m["low"].iloc[j]) <= zone_low:
-                    filled = True
-                    break
+        # فلتر الحجم (بروز الشمعة الهابطة)
+        atr_val = float(atr14.iloc[i]) if atr14.iloc[i] == atr14.iloc[i] else None
+        if not atr_val or atr_val <= 0:
+            continue
 
-            return {
-                "zone_low": zone_low,
-                "zone_high": zone_high,
-                "fresh": not filled,
-                "ob_idx": i,
-            }
+        body_atr_ratio = (o - c) / atr_val
+        if body_atr_ratio < Config.OB_MIN_BODY_ATR:
+            continue  # جسم ضئيل جداً، لا يُعتبر ضغط بيع مميزاً
+
+        zone_low = c
+        zone_high = o
+
+        # فحص الامتلاء (fresh)
+        filled = False
+        for j in range(displacement_idx + 1, n):
+            if float(df_15m["low"].iloc[j]) <= zone_low:
+                filled = True
+                break
+
+        return {
+            "zone_low": zone_low,
+            "zone_high": zone_high,
+            "fresh": not filled,
+            "ob_idx": i,
+        }
     return None
-
