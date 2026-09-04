@@ -9,7 +9,6 @@ Confirmed Swing Low -> Low < SwingLow ثم Close > SwingLow (أخذ سيولة �
 
 from __future__ import annotations
 from config import Config
-from indicators import find_swing_lows
 from indicators import find_significant_swing_lows
 
 
