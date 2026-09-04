@@ -44,7 +44,7 @@ def scan_symbol_for_new_setup(df_15m) -> dict | None:
     if not displacement:
         return None
 
-    zone = find_entry_zone(df_15m, sweep, displacement)
+    zone = find_entry_zone(df_15m, sweep, displacement, atr14)
     if not zone:
         return None
 
