@@ -21,10 +21,8 @@ main.py
 
   3) خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render).
 
-  4) مناطق الدخول المتعددة (FVG → Order Block → OTE) ومنطق التأكيد الجديد
-     (Rejection Wick و Micro MSS) بدلاً من RSI/EMA.
-
-  5) أوامر Telegram التفاعلية: /regime, /breadth, /watch – تُطلب يدوياً بدلاً من الإرسال التلقائي.
+  4) مناطق الدخول المتعددة (FVG → Order Block → Breaker Block → OTE) ومنطق
+     التأكيد الجديد (Rejection Wick و Micro MSS و CVD/Delta) بدلاً من RSI/EMA.
 """
 
 from __future__ import annotations
@@ -101,12 +99,12 @@ CYCLE_SUMMARY_INTERVAL_CYCLES = getattr(Config, "CYCLE_SUMMARY_INTERVAL_CYCLES",
 
 # ترجمة أسباب الإلغاء/الانتهاء/الرفض إلى نص عربي مفهوم لرسائل Telegram
 CANCEL_REASONS_AR = {
-    "close_below_entry_zone": "إغلاق شمعة كامل تحت منطقة الدخول (FVG/OB/OTE)",
+    "close_below_entry_zone": "إغلاق شمعة كامل تحت منطقة الدخول (FVG/OB/Breaker/OTE)",
     "sweep_low_invalidated": "انكسار قاع الـSweep",
 }
 EXPIRE_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر إلى منطقة الدخول خلال المدة المسموحة",
-    "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد (لا Rejection Wick ولا Micro MSS) قبل انتهاء الصلاحية",
+    "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد (لا Rejection Wick ولا Micro MSS ولا CVD) قبل انتهاء الصلاحية",
 }
 REJECTION_REASONS_AR = {
     "invalid_risk_non_positive": "خطأ في حساب المخاطرة (SL غير منطقي)",
@@ -186,7 +184,16 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
             ema_fast = ema(df_15m["close"], Config.CONFIRM_EMA_FAST)
             ema_slow = ema(df_15m["close"], Config.CONFIRM_EMA_SLOW)
 
-            result = evaluate_pending_setup(setup, df_15m, rsi14, ema_fast, ema_slow)
+            # CVD اختياري وخفيف الطلب: يُجلب فقط عند وجود احتمال حقيقي للحاجة
+            # إليه (لمس منطقة الدخول سابقًا أو الآن) -- ليس لكل pending setup
+            # في كل دورة بلا داعٍ. فشل الجلب آمن تمامًا (None -> يُتجاوز CVD
+            # هذه الدورة، ويبقى Rejection Wick / Micro MSS كافيين للتأكيد).
+            about_to_touch = float(df_15m["low"].iloc[-1]) <= setup.entry_price
+            delta_info = None
+            if setup.retracement_touched or about_to_touch:
+                delta_info = exchange.fetch_last_candle_delta(symbol, "15m")
+
+            result = evaluate_pending_setup(setup, df_15m, rsi14, ema_fast, ema_slow, delta_info)
 
             if result["action"] == "WAIT":
                 state.update_pending_setup(setup)
@@ -308,7 +315,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     # 0) BTC Regime
     btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
     regime = compute_btc_regime(btc_1h)
-    
+
     if regime["shock"]:
         log.info(f"SHOCK regime ({regime['shock_reasons']}) -> NO NEW LONGS هذه الدورة.")
         update_pending_setups(exchange, state, notifier, regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, df_15m_cache, cache)
@@ -341,6 +348,15 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     now = time.time()
     cooldown_count = sum(1 for exp in state.data.get("sent_signals", {}).values() if exp > now)
     notifier.update_state(regime, breadth, pending_count, cooldown_count)
+
+
+def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
+    if cache.cycle_count % max(1, CYCLE_SUMMARY_INTERVAL_CYCLES) != 0:
+        return
+    now = time.time()
+    pending_count = len(state.data.get("pending_setups", {}))
+    cooldown_count = sum(1 for exp in state.data.get("sent_signals", {}).values() if exp > now)
+    notifier.send_cycle_summary(pending_count, cooldown_count)
 
 
 def main():
