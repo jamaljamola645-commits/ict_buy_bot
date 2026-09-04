@@ -162,6 +162,13 @@ class Config:
     #    المستخدمة في الـdisplacement) -- يلتقط بداية الانعكاس داخل منطقة
     #    الـFVG نفسها دون انتظار تراكم بيانات مؤشر.
     MICRO_MSS_LOOKBACK = 4
+    #
+    # 3) CVD / Delta الفوري: انعكاس ضغط الشراء الحقيقي على نفس الشمعة التي
+    #    لمست منطقة الدخول، عبر Taker Buy/Sell Volume (من raw klines لـBinance
+    #    -- انظر exchange_client.fetch_last_candle_delta) بدل تقدير حجم عام.
+    #    delta_ratio = (taker_buy - taker_sell) / total_volume، من -1 إلى 1.
+    #    قيمة أولية متحفظة تتطلب معايرة عبر backtest كبقية المعاملات.
+    CVD_DELTA_RATIO_MIN = 0.15
 
     # ------------------------------------------------------------------
     # 10) Stop Loss
