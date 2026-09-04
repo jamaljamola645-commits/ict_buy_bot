@@ -20,7 +20,7 @@ from order_block import find_order_block
 from ote_zone import find_ote_zone
 
 
-def find_entry_zone(df_15m, sweep: dict, displacement: dict) -> dict | None:
+def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | None:
     fvg = find_fresh_fvg(df_15m, displacement["displacement_idx"])
     if fvg and fvg.get("fresh"):
         return {
@@ -31,7 +31,7 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict) -> dict | None:
             "detail": fvg,
         }
 
-    ob = find_order_block(df_15m, displacement["displacement_idx"])
+    ob = find_order_block(df_15m, displacement["displacement_idx"], atr14)
     if ob and ob.get("fresh"):
         return {
             "type": "OB",
@@ -42,7 +42,7 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict) -> dict | None:
         }
 
     ote = find_ote_zone(df_15m, sweep, displacement)
-    if ote:
+    if ote and ote.get("fresh"):
         return {
             "type": "OTE",
             "zone_low": ote["zone_low"],
