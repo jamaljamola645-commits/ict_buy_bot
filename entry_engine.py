@@ -4,23 +4,29 @@ entry_engine.py
 الطبقة 8-9: إدارة الـ"Pending Setup" عبر دورات الفحص المتتالية.
 
 منطقة الدخول نفسها لم تعد مقتصرة على FVG فقط -- تُختار بأولوية FVG -> Order
-Block -> OTE (انظر entry_zones.py)، لتغطية حالات Sweep+Displacement صحيحة
-كانت ستُفقَد سابقًا لعدم تشكّل فجوة سعرية.
+Block -> Breaker Block -> OTE (انظر entry_zones.py)، لتغطية حالات
+Sweep+Displacement صحيحة كانت ستُفقَد سابقًا لعدم تشكّل فجوة سعرية.
 
 كذلك التفعيل (Trigger) لم يعد يعتمد على RSI/EMA (مؤشرات متأخرة تعتمد على
 متوسطات لأسعار سابقة، فتلتقط بداية الموجة الصاعدة بعد فوات جزء منها).
 بدلًا من ذلك، بمجرد لمس منطقة الدخول المُختارة (50% من عرضها)، يُفعَّل الدخول
-عند تحقق أي من شرطي بنية سعر مباشرين (OR وليس AND):
+عند تحقق أي من شروط بنية سعر/تدفق مباشرة (OR وليس AND):
 
   1) Rejection Wick : ذيل سفلي طويل + إغلاق في الجزء العلوي من الشمعة نفسها
                        التي لمست منطقة الدخول -- تأكيد فوري بلا أي تأخير.
-  2) Micro MSS       : كسر أعلى قمة محلية جدًا (آخر 3 شموع) -- بداية انعكاس
-                       داخل منطقة الـFVG نفسها.
+  2) Micro MSS       : كسر أعلى قمة محلية جدًا (آخر عدة شموع) -- بداية انعكاس
+                       داخل منطقة الدخول نفسها.
+  3) CVD / Delta      : انعكاس ضغط الشراء الحقيقي (Taker Buy - Taker Sell)
+                       على نفس الشمعة التي لمست منطقة الدخول -- أقرب فعليًا
+                       لـ"بداية الموجة" لأنه يقيس ضغط الشراء لحظيًا، لا نتيجة
+                       حسابية متأخرة عنه. اختياري: يُتجاوز بأمان إن تعذّر
+                       جلب بيانات CVD (delta_info=None) دون أي كسر.
 
-كلا الشرطين يُفحصان على بيانات 15M نفسها (بدون الحاجة لفريم أدنى إضافي، حفاظًا
-على نفس عدد طلبات الشبكة). RSI/EMA ما زالا يُحسبان ويُمرَّران ضمن confirmation
-لكن فقط كمكوّن تسجيل ثانوي (momentum score في scoring.py) -- لا يدخلان في
-قرار التفعيل إطلاقًا.
+كل الشروط تُفحص على بيانات 15M نفسها (بدون الحاجة لفريم أدنى إضافي لـWick/MSS،
+حفاظًا على نفس عدد طلبات الشبكة؛ CVD يتطلب طلبًا إضافيًا خفيفًا -- انظر
+exchange_client.fetch_last_candle_delta وكيفية استدعائه بشكل مشروط في main.py).
+RSI/EMA ما زالا يُحسبان ويُمرَّران ضمن confirmation لكن فقط كمكوّن تسجيل ثانوي
+(momentum score في scoring.py) -- لا يدخلان في قرار التفعيل إطلاقًا.
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ def create_pending_setup(symbol: str, sweep: dict, zone: dict, atr_val: float, n
     """
     zone: القاموس الموحَّد الناتج عن entry_zones.find_entry_zone() --
     {"type": "FVG"|"OB"|"OTE", "zone_low":..., "zone_high":..., "fresh": True, ...}
+    ملاحظة: تم إضافة Breaker Block (BREAKER) اختيارياً في المستقبل، لكنه غير مُفعَّل حالياً.
     """
     zone_low = zone["zone_low"]
     zone_high = zone["zone_high"]
@@ -87,7 +94,7 @@ def _detect_micro_mss(df_15m, idx: int) -> dict:
     """
     كسر أعلى قمة محلية جدًا خلال آخر MICRO_MSS_LOOKBACK شمعة (قبل idx، غير
     شاملة) -- نافذة أصغر بكثير من minor_swing_high المستخدمة في الـdisplacement،
-    لأن المقصود هنا بداية انعكاس محلية داخل منطقة الـFVG نفسها، لا بنية أوسع.
+    لأن المقصود هنا بداية انعكاس محلية داخل منطقة الدخول نفسها، لا بنية أوسع.
     """
     lookback_start = max(0, idx - Config.MICRO_MSS_LOOKBACK)
     if lookback_start >= idx:
@@ -97,6 +104,18 @@ def _detect_micro_mss(df_15m, idx: int) -> dict:
     close = float(df_15m["close"].iloc[idx])
     confirmed = close > micro_high
     return {"confirmed": confirmed, "micro_high": micro_high}
+
+
+def _detect_cvd_confirmation(delta_info: dict | None) -> dict:
+    """
+    delta_info: ناتج exchange_client.fetch_last_candle_delta()، أو None إن
+    تعذّر جلبه (لا يُسبب أي خطأ -- فقط لا تُعتبر هذه الوسيلة "مؤكِّدة" حينها).
+    """
+    if not delta_info:
+        return {"confirmed": False, "delta_ratio": None}
+    delta_ratio = delta_info.get("delta_ratio")
+    confirmed = delta_ratio is not None and delta_ratio >= Config.CVD_DELTA_RATIO_MIN
+    return {"confirmed": confirmed, "delta_ratio": delta_ratio}
 
 
 def _secondary_momentum_snapshot(rsi14, ema_fast_series, ema_slow_series) -> dict:
@@ -124,9 +143,11 @@ def evaluate_pending_setup(
     rsi14=None,
     ema_fast_series=None,
     ema_slow_series=None,
+    delta_info: dict | None = None,
 ) -> dict:
     """
     يُستدعى مرة واحدة لكل شمعة 15M جديدة مغلقة على نفس الرمز.
+    delta_info اختياري (انظر _detect_cvd_confirmation) -- تمريره None آمن تمامًا.
     يُرجع dict: {"action": "TRIGGER"|"CANCEL"|"EXPIRE"|"WAIT", "reason": str, "confirmation": dict|None}
     """
     last_close = float(df_15m["close"].iloc[-1])
@@ -154,12 +175,23 @@ def evaluate_pending_setup(
     if setup.retracement_touched:
         rejection = _detect_rejection_wick(df_15m, last_idx)
         mss = _detect_micro_mss(df_15m, last_idx)
-        price_confirmed = rejection["confirmed"] or mss["confirmed"]
+        cvd = _detect_cvd_confirmation(delta_info)
+        price_confirmed = rejection["confirmed"] or mss["confirmed"] or cvd["confirmed"]
+
+        if rejection["confirmed"]:
+            method = "rejection_wick"
+        elif mss["confirmed"]:
+            method = "micro_mss"
+        elif cvd["confirmed"]:
+            method = "cvd"
+        else:
+            method = None
 
         confirmation = {
-            "method": "rejection_wick" if rejection["confirmed"] else ("micro_mss" if mss["confirmed"] else None),
+            "method": method,
             "rejection_wick": rejection,
             "micro_mss": mss,
+            "cvd": cvd,
             **_secondary_momentum_snapshot(rsi14, ema_fast_series, ema_slow_series),
         }
 
