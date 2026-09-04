@@ -211,3 +211,62 @@ class ExchangeClient:
         except Exception:
             self._listing_age_cache[symbol] = None
             return None
+
+    # ------------------------------------------------------------------
+    # CVD / Delta (لتأكيد الدخول -- انظر entry_engine._detect_cvd_confirmation)
+    # ------------------------------------------------------------------
+    def fetch_last_candle_delta(self, symbol: str, timeframe: str) -> dict | None:
+        """
+        يجلب بيانات الشمعة المغلقة الأخيرة فقط مع Taker Buy/Sell Volume عبر
+        استدعاء raw إلى /api/v3/klines مباشرة (نفس البيانات ونفس تكلفة الطلب
+        التي يستخدمها fetch_ohlcv_df()، لكن مع استبقاء عمودين إضافيين
+        taker buy base/quote volume لا تُبقيهما الواجهة الموحَّدة في ccxt).
+
+        يُرجع None بأمان عند أي فشل (تغيّر شكل استجابة Binance مستقبلًا، رمز
+        غير مدعوم، إلخ) -- عندها يعتمد تأكيد الدخول على Rejection Wick / Micro
+        MSS فقط لتلك الدورة، دون أي كسر لبقية البوت.
+        """
+        market_id = symbol.replace("/", "")  # "BTC/USDT" -> "BTCUSDT" (تنسيق Binance الخام)
+        try:
+            raw = self._request(
+                self.exchange.publicGetKlines,
+                {"symbol": market_id, "interval": timeframe, "limit": 3},
+            )
+        except ExchangeBackoffError:
+            raise
+        except Exception as e:
+            log.debug(f"{symbol}: فشل جلب بيانات CVD الخام ({e}) -- سيُتجاوز تأكيد CVD هذه الدورة.")
+            return None
+
+        if not raw:
+            return None
+
+        try:
+            timeframe_ms = self.exchange.parse_timeframe(timeframe) * 1000
+            now_ms = self.exchange.milliseconds()
+            last = raw[-1]
+            last_open_ms = int(last[0])
+            if now_ms < last_open_ms + timeframe_ms:
+                # الشمعة الأخيرة لم تُغلق بعد -- استخدم ما قبلها (نفس فلسفة
+                # fetch_ohlcv_df: لا نبني أي تحليل على شمعة غير مكتملة).
+                if len(raw) < 2:
+                    return None
+                last = raw[-2]
+
+            total_volume = float(last[5])
+            taker_buy_volume = float(last[9])
+        except (IndexError, ValueError, TypeError) as e:
+            log.debug(f"{symbol}: شكل استجابة CVD غير متوقع ({e})")
+            return None
+
+        taker_sell_volume = max(total_volume - taker_buy_volume, 0.0)
+        delta = taker_buy_volume - taker_sell_volume
+        delta_ratio = (delta / total_volume) if total_volume > 0 else 0.0
+
+        return {
+            "total_volume": total_volume,
+            "taker_buy_volume": taker_buy_volume,
+            "taker_sell_volume": taker_sell_volume,
+            "delta": delta,
+            "delta_ratio": delta_ratio,
+        }
