@@ -362,9 +362,22 @@ def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
 def main():
     exchange = ExchangeClient()
     
-    # قراءة المعرفات الجديدة مع fallback إلى TELEGRAM_CHAT_ID القديم
-    signal_chat = Config.TELEGRAM_CHAT_ID
-    state_chat = Config.TELEGRAM_STATE_CHAT_ID
+    # ================================================================
+    # 🔧 إصلاح مشكلة Telegram 400: التأكد من أن المعرفات غير فارغة
+    # ================================================================
+    # نأخذ المعرفات من Config، مع fallback ذكي:
+    # - إذا كان TELEGRAM_STATE_CHAT_ID فارغاً، استخدم TELEGRAM_CHAT_ID
+    # - وإذا كان TELEGRAM_CHAT_ID أيضاً فارغاً، استخدم TELEGRAM_SIGNAL_CHAT_ID إن وجد
+    signal_chat = Config.TELEGRAM_CHAT_ID or Config.TELEGRAM_SIGNAL_CHAT_ID
+    state_chat = Config.TELEGRAM_STATE_CHAT_ID or Config.TELEGRAM_CHAT_ID
+    
+    # إذا بقي أي منهما فارغاً، سجل تحذيراً واضحاً
+    if not signal_chat:
+        log.warning("⚠️ TELEGRAM_CHAT_ID و TELEGRAM_SIGNAL_CHAT_ID فارغان! لن تُرسل إشارات الشراء.")
+    if not state_chat:
+        log.warning("⚠️ TELEGRAM_STATE_CHAT_ID و TELEGRAM_CHAT_ID فارغان! لن تُرسل تقارير المتابعة.")
+        # إذا كان state_chat فارغاً، حاول استخدام signal_chat كحل أخير
+        state_chat = state_chat or signal_chat
     
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
     
