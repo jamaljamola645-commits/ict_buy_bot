@@ -69,12 +69,12 @@ class TelegramNotifier:
         }.get(s.get("rating"), "⚪")
 
         return (
-            f"{rating_emoji} <b>BUY SIGNAL — {s['symbol']}</b>\n"
-            f"التقييم: <b>{s['rating']}</b> ({s['score']}/100)\n\n"
-            f"Entry: <code>{s['entry']:.6f}</code>\n"
-            f"Stop Loss: <code>{s['sl']:.6f}</code>\n"
-            f"TP1 (1R, إغلاق {s['tp1_close_pct']:.0f}%): <code>{s['tp1']:.6f}</code>\n"
-            f"TP2 (أقرب سيولة معاكسة): <code>{s['tp2']:.6f}</code>\n\n"
+            f"{rating_emoji} BUY SIGNAL — {s['symbol']}\n"
+            f"التقييم: {s['rating']} ({s['score']}/100)\n\n"
+            f"Entry: {s['entry']:.6f}\n"
+            f"Stop Loss: {s['sl']:.6f}\n"
+            f"TP1 (1R, إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
+            f"TP2 (أقرب سيولة معاكسة): {s['tp2']:.6f}\n\n"
             f"Net RR: {s['net_rr']:.2f}\n"
             f"Expected Value: {s['ev']:.3f}R\n\n"
             f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
@@ -97,9 +97,9 @@ class TelegramNotifier:
                 f"Displacement: {displacement.get('body_atr_ratio', 0):.2f} ATR"
             )
         text = (
-            f"🆕 <b>{symbol}</b>: Setup جديد\n"
-            f"Entry: <code>{setup.entry_price:.6f}</code> | SL: <code>{setup.sl:.6f}</code>\n"
-            f"{setup.zone_type}: <code>{setup.zone_low:.6f} - {setup.zone_high:.6f}</code>"
+            f"🆕 {symbol}: Setup جديد\n"
+            f"Entry: {setup.entry_price:.6f} | SL: {setup.sl:.6f}\n"
+            f"{setup.zone_type}: {setup.zone_low:.6f} - {setup.zone_high:.6f}"
             f"{extra}\n"
             f"⏳ ينتظر الارتداد (حتى {setup.expires_after_candles} شموع)"
         )
@@ -109,16 +109,16 @@ class TelegramNotifier:
     # ❌ إلغاء / ⏰ انتهاء صلاحية (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
     def send_cancel(self, symbol: str, reason_ar: str) -> bool:
-        return self.send_text(self.state_chat_id, f"❌ <b>{symbol}</b>: تم الإلغاء\nالسبب: {reason_ar}")
+        return self.send_text(self.state_chat_id, f"❌ {symbol}: تم الإلغاء\nالسبب: {reason_ar}")
 
     def send_expire(self, symbol: str, reason_ar: str) -> bool:
-        return self.send_text(self.state_chat_id, f"⏰ <b>{symbol}</b>: انتهت الصلاحية\n{reason_ar}")
+        return self.send_text(self.state_chat_id, f"⏰ {symbol}: انتهت الصلاحية\n{reason_ar}")
 
     # ------------------------------------------------------------------
     # ⚠️ تحقق الـretracement لكن رُفضت الإشارة (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
     def send_rejected(self, symbol: str, reason_ar: str, details: str = "") -> bool:
-        text = f"⚠️ <b>{symbol}</b>: وصل السعر لمنطقة الدخول لكن رُفضت الإشارة\nالسبب: {reason_ar}"
+        text = f"⚠️ {symbol}: وصل السعر لمنطقة الدخول لكن رُفضت الإشارة\nالسبب: {reason_ar}"
         if details:
             text += f"\n({details})"
         return self.send_text(self.state_chat_id, text)
@@ -145,7 +145,7 @@ class TelegramNotifier:
         vol_pct = regime.get("vol_percentile")
         vol_pct_str = f"{vol_pct:.1f}" if vol_pct is not None else "N/A"
 
-        text = f"📊 <b>BTC Regime</b>\n"
+        text = f"📊 BTC Regime\n"
         text += f"✅ Trend: {'OK' if trend_ok else 'FAIL'}"
         if reasons:
             text += f"\n   ❌ أسباب الفشل: {', '.join(reasons)}"
@@ -167,7 +167,7 @@ class TelegramNotifier:
         pct = breadth.get("breadth_pct", 0.0)
         status = breadth.get("status", "UNKNOWN")
         text = (
-            f"📊 <b>Market Breadth</b>\n"
+            f"📊 Market Breadth\n"
             f"📈 النسبة: {pct:.1f}%\n"
             f"📌 الحالة: {status}"
         )
@@ -214,12 +214,10 @@ class TelegramNotifier:
                             self._handle_command(message["text"], message["chat"]["id"])
             except Exception as e:
                 log.error(f"خطأ في Polling: {e}")
-            time.sleep(3)  # انتظار 3 ثوانٍ بين كل طلب
+            time.sleep(3)
 
     def _handle_command(self, text: str, chat_id: int) -> None:
         """معالجة الأمر واستدعاء الدالة المناسبة."""
-        # التأكد من أن الرسالة من مجموعة المتابعة (أو من أي مكان حيث يوجد البوت)
-        # نرسل الرد إلى نفس chat_id الذي أرسل منه الأمر.
         if text.startswith("/regime"):
             if self._last_regime:
                 self.send_text(str(chat_id), self._format_regime_text(self._last_regime))
@@ -238,6 +236,7 @@ class TelegramNotifier:
 
     @staticmethod
     def _format_regime_text(regime: dict) -> str:
+        """تنسيق تقرير BTC Regime بدون HTML (نص عادي)."""
         trend_ok = regime.get("trend_ok", False)
         vol_ok = regime.get("vol_regime_ok", False)
         shock = regime.get("shock", False)
@@ -246,7 +245,7 @@ class TelegramNotifier:
         vol_pct = regime.get("vol_percentile")
         vol_pct_str = f"{vol_pct:.1f}" if vol_pct is not None else "N/A"
 
-        text = f"📊 <b>BTC Regime</b>\n"
+        text = "📊 BTC Regime\n"
         text += f"✅ Trend: {'OK' if trend_ok else 'FAIL'}"
         if reasons:
             text += f"\n   ❌ أسباب الفشل: {', '.join(reasons)}"
@@ -268,7 +267,7 @@ class TelegramNotifier:
         pct = breadth.get("breadth_pct", 0.0)
         status = breadth.get("status", "UNKNOWN")
         return (
-            f"📊 <b>Market Breadth</b>\n"
+            f"📊 Market Breadth\n"
             f"📈 النسبة: {pct:.1f}%\n"
             f"📌 الحالة: {status}"
         )
