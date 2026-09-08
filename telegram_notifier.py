@@ -44,7 +44,7 @@ class TelegramNotifier:
         try:
             resp = requests.post(
                 self.api_url,
-                data={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+                data={"chat_id": chat_id, "text": text},
                 timeout=10,
             )
             resp.raise_for_status()
