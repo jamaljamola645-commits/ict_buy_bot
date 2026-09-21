@@ -102,3 +102,23 @@ class StateStore:
     def is_in_cooldown(self, symbol: str) -> bool:
         expiry = self.data["sent_signals"].get(symbol)
         return expiry is not None and time.time() < expiry
+
+    # ---- Recently-expired dedup ----
+    # منفصل تمامًا عن sent_signals (ذاك خاص بإشارة شراء مؤكدة أُرسلت فعليًا).
+    # هذا يمنع فقط إعادة إعلان نفس حدث Sweep+Displacement فور انتهاء صلاحيته مباشرة.
+    def mark_setup_expired(self, symbol: str, swing_low: float, sweep_low: float, cooldown_minutes: int) -> None:
+        self.data.setdefault("recently_expired", {})
+        self.data["recently_expired"][symbol] = {
+            "swing_low": swing_low,
+            "sweep_low": sweep_low,
+            "expiry_ts": time.time() + cooldown_minutes * 60,
+        }
+        self.save()
+
+    def is_same_setup_recently_expired(self, symbol: str, swing_low: float, sweep_low: float) -> bool:
+        entry = self.data.get("recently_expired", {}).get(symbol)
+        if not entry or time.time() >= entry["expiry_ts"]:
+            return False
+        tol_sw = max(1e-9, abs(swing_low) * 1e-6)
+        tol_sl = max(1e-9, abs(sweep_low) * 1e-6)
+        return abs(entry["swing_low"] - swing_low) < tol_sw and abs(entry["sweep_low"] - sweep_low) < tol_sl
