@@ -154,7 +154,14 @@ def evaluate_pending_setup(
     last_low = float(df_15m["low"].iloc[-1])
     last_idx = len(df_15m) - 1
 
-    setup.candles_waited += 1
+    # تصحيح: هذه الدالة تُستدعى فعليًا مرة كل دورة مسح (~60-90 ثانية)، وليس
+    # مرة كل شمعة 15M جديدة مغلقة كما يفترض التصميم الأصلي (انظر docstring
+    # أعلاه) -- لذلك candles_waited يُزاد فقط إن كانت آخر شمعة في df_15m
+    # مختلفة فعليًا عن آخر شمعة عولجت لهذا الـsetup تحديدًا.
+    current_candle_ts = df_15m.index[-1]
+    if setup.last_evaluated_candle_ts is None or current_candle_ts != setup.last_evaluated_candle_ts:
+        setup.candles_waited += 1
+        setup.last_evaluated_candle_ts = current_candle_ts
 
     # 1) إبطال: إغلاق شمعة كامل تحت الحافة السفلى لمنطقة الدخول (أيًا كان نوعها
     #    FVG/OB/OTE) -- له الأولوية دومًا، حتى لو كان السعر قد لمس منطقة الدخول
