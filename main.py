@@ -208,6 +208,11 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 else:
                     reason_ar = EXPIRE_REASONS_AR.get(result["reason"], result["reason"])
                     notifier.send_expire(symbol, reason_ar)
+                    # جديد: منع إعادة اكتشاف نفس الحدث فورًا
+                    state.mark_setup_expired(
+                        symbol, setup.swing_low, setup.sweep_low,
+                        Config.EXPIRED_SETUP_REDETECT_COOLDOWN_MINUTES,
+                    )
                 continue
 
             if result["action"] == "TRIGGER":
@@ -289,6 +294,11 @@ def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: 
 
             detection = scan_symbol_for_new_setup(df_15m)
             if not detection:
+                continue
+              
+            # جديد: تجاهل إن كان هذا نفس حدث Sweep الذي انتهت صلاحيته للتو
+            sw = detection["sweep"]
+            if state.is_same_setup_recently_expired(symbol, sw["swing_low"], sw["sweep_low"]):
                 continue
 
             setup = create_pending_setup(
