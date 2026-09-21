@@ -223,3 +223,4 @@ class Config:
     # Signal cooldown (لتجنب تكرار نفس الإشارة على نفس العملة)
     # ------------------------------------------------------------------
     SIGNAL_COOLDOWN_MINUTES = 240
+    EXPIRED_SETUP_REDETECT_COOLDOWN_MINUTES = 60   # initial hypothesis -- يمنع إعادة إعلان نفس حدث Sweep فور انتهاء صلاحيته
