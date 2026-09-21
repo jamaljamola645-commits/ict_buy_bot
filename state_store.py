@@ -44,6 +44,10 @@ class PendingSetup:
     # Order Block/OTE (كانت جميعها FVG أصلًا).
     zone_type: str = "FVG"
 
+    # جديد: يُستخدم فقط لمنع عدّ نفس الشمعة أكثر من مرة عبر دورات مسح متعددة
+    # (انظر التعليق في entry_engine.py). None افتراضيًا لتوافق bot_state.json القديم.
+    last_evaluated_candle_ts: object = None
+
     @property
     def zone_low(self) -> float:
         return self.fvg_low
