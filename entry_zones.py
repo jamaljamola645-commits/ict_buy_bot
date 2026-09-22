@@ -41,16 +41,6 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
             "detail": ob,
         }
 
-    breaker = find_breaker_block(df_15m, sweep)
-    if breaker and breaker.get("fresh"):
-        return {
-            "type": "BREAKER",
-            "zone_low": breaker["zone_low"],
-            "zone_high": breaker["zone_high"],
-            "fresh": True,
-            "detail": breaker,
-        }
-
     ote = find_ote_zone(df_15m, sweep, displacement)
     if ote and ote.get("fresh"):
         return {
