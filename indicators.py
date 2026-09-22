@@ -163,3 +163,28 @@ def find_swing_highs(
         if val == window.max() and (window == val).sum() == 1:
             result.append(i)
     return result
+
+def find_significant_swing_highs(
+    df: pd.DataFrame, atr_series: pd.Series,
+    lookback: int = 30, left: int = 2, right: int = 2,
+    min_prominence_atr: float = 0.3, prominence_window: int = 10,
+) -> list[int]:
+    """مطابقة لـfind_significant_swing_lows لكن للقمم -- بروز كافٍ عن أقرب قاع محلي بمعيار ATR."""
+    highs, lows = df["high"], df["low"]
+    n = len(df)
+    start, end = max(left, n - lookback), n - right
+    result = []
+    for i in range(start, end):
+        window = highs.iloc[i - left : i + right + 1]
+        val = highs.iloc[i]
+        if val < window.max():
+            continue
+        atr_val = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else None
+        if not atr_val or atr_val <= 0:
+            continue
+        w_start, w_end = max(0, i - prominence_window), min(n, i + prominence_window)
+        local_low = lows.iloc[w_start:w_end].min()
+        if (val - local_low) / atr_val >= min_prominence_atr:
+            result.append(i)
+    return result
+ 
