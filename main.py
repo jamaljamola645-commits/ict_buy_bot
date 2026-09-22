@@ -32,6 +32,7 @@ import os
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from dataclasses import dataclass, field
+from signal_log import log_signal_event, ensure_schema
 
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
@@ -272,6 +273,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     zone=zone_full,
                     confirmation=result["confirmation"],
                 )
+                log_signal_event(symbol, signal) 
 
                 state.remove_pending_setup(symbol)
 
@@ -408,7 +410,8 @@ def main():
     
     state = StateStore(Config.STATE_FILE)
     cache = RuntimeCache()
-
+    ensure_schema()   # جديد -- تهيئة جدول signal_events في Neon عند بدء التشغيل
+  
     log.info("=" * 60)
     log.info("ICT Buy Algorithm Bot — بدء التشغيل")
     log.info(f"Market Breadth cache: {BREADTH_CACHE_SECONDS}s | ملخص دوري كل {CYCLE_SUMMARY_INTERVAL_CYCLES} دورة")
