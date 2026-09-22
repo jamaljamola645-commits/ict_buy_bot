@@ -148,34 +148,35 @@ def evaluate_pending_setup(
     """
     يُستدعى مرة واحدة لكل شمعة 15M جديدة مغلقة على نفس الرمز.
     delta_info اختياري (انظر _detect_cvd_confirmation) -- تمريره None آمن تمامًا.
-    يُرجع dict: {"action": "TRIGGER"|"CANCEL"|"EXPIRE"|"WAIT", "reason": str, "confirmation": dict|None}
+    يُرجع dict: {"action": "TRIGGER"|"CANCEL"|"EXPIRE"|"SECONDARY_WATCH_ENTER"|"WAIT",
+                 "reason": str, "confirmation": dict|None}
     """
     last_close = float(df_15m["close"].iloc[-1])
     last_low = float(df_15m["low"].iloc[-1])
     last_idx = len(df_15m) - 1
 
-    # تصحيح: هذه الدالة تُستدعى فعليًا مرة كل دورة مسح (~60-90 ثانية)، وليس
-    # مرة كل شمعة 15M جديدة مغلقة كما يفترض التصميم الأصلي (انظر docstring
-    # أعلاه) -- لذلك candles_waited يُزاد فقط إن كانت آخر شمعة في df_15m
-    # مختلفة فعليًا عن آخر شمعة عولجت لهذا الـsetup تحديدًا.
     current_candle_ts = df_15m.index[-1]
     if setup.last_evaluated_candle_ts is None or current_candle_ts != setup.last_evaluated_candle_ts:
         setup.candles_waited += 1
         setup.last_evaluated_candle_ts = current_candle_ts
 
-    # 1) إبطال: إغلاق شمعة كامل تحت الحافة السفلى لمنطقة الدخول (أيًا كان نوعها
-    #    FVG/OB/OTE) -- له الأولوية دومًا، حتى لو كان السعر قد لمس منطقة الدخول
-    #    سابقًا وننتظر تأكيدًا.
+    # جديد: الحد الفعلي لانتهاء الصلاحية يمتد فقط إذا كان الـsetup في مراقبة
+    # ثانوية بالفعل (يُحسب على حالة setup.status *قبل* أي تعديل في هذا الاستدعاء)
+    effective_expiry_candles = setup.expires_after_candles
+    if Config.SECONDARY_WATCH_ENABLED and setup.status == "SECONDARY_WATCH":
+        effective_expiry_candles += Config.SECONDARY_WATCH_EXPIRY_CANDLES
+
+    # 1) إبطال: إغلاق شمعة كامل تحت الحافة السفلى لمنطقة الدخول -- بلا تغيير،
+    #    يعمل بنفس القوة أثناء المراقبة الثانوية أيضًا (حماية سعرية حقيقية،
+    #    لا علاقة لها بالوقت المنقضي)
     if Config.CANCEL_ON_FULL_CLOSE_BELOW_FVG and last_close < setup.zone_low:
         return {"action": "CANCEL", "reason": "close_below_entry_zone", "confirmation": None}
 
-    # 2) إبطال: انكسار قاع الـsweep نفسه (الفرضية لم تعد صالحة)
+    # 2) إبطال: انكسار قاع الـsweep نفسه -- بلا تغيير
     if Config.CANCEL_ON_SWEEP_LOW_INVALIDATED and last_close < setup.sweep_low:
         return {"action": "CANCEL", "reason": "sweep_low_invalidated", "confirmation": None}
 
-    # 3) هل لمس السعر منطقة الدخول (الآن أو في شمعة سابقة)؟ نُبقي العلم True
-    #    بمجرد أول لمسة حتى لو ارتد السعر بعدها -- لا نطلب لمسًا متكررًا،
-    #    فقط ننتظر تأكيد بنية السعر على الشموع التالية.
+    # 3) هل لمس السعر منطقة الدخول؟ -- بلا تغيير
     if not setup.retracement_touched and last_low <= setup.entry_price:
         setup.retracement_touched = True
 
@@ -209,12 +210,18 @@ def evaluate_pending_setup(
                 "confirmation": confirmation,
             }
 
-        if setup.candles_waited >= setup.expires_after_candles:
+        if setup.candles_waited >= effective_expiry_candles:
+            if Config.SECONDARY_WATCH_ENABLED and setup.status != "SECONDARY_WATCH":
+                setup.status = "SECONDARY_WATCH"
+                return {"action": "SECONDARY_WATCH_ENTER", "reason": "price_confirmation_not_reached_before_expiry", "confirmation": confirmation}
             return {"action": "EXPIRE", "reason": "price_confirmation_not_reached_before_expiry", "confirmation": confirmation}
         return {"action": "WAIT", "reason": "waiting_price_action_confirmation", "confirmation": confirmation}
 
     # 4) لم يلمس السعر منطقة الدخول بعد إطلاقًا
-    if setup.candles_waited >= setup.expires_after_candles:
+    if setup.candles_waited >= effective_expiry_candles:
+        if Config.SECONDARY_WATCH_ENABLED and setup.status != "SECONDARY_WATCH":
+            setup.status = "SECONDARY_WATCH"
+            return {"action": "SECONDARY_WATCH_ENTER", "reason": "no_retracement_before_expiry", "confirmation": None}
         return {"action": "EXPIRE", "reason": "no_retracement_before_expiry", "confirmation": None}
 
     return {"action": "WAIT", "reason": "waiting_retracement", "confirmation": None}
