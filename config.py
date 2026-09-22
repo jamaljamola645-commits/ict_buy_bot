@@ -132,7 +132,10 @@ class Config:
     SETUP_EXPIRY_CANDLES = 7          # 6-8 شموع بدون retracement -> expired
     CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
     CANCEL_ON_SWEEP_LOW_INVALIDATED = True
-
+    
+    BREAKER_LOOKBACK = 8          # initial hypothesis -- نافذة البحث للخلف من swing_idx
+    BREAKER_MIN_BODY_ATR = 0.15   # نفس فلسفة OB_MIN_BODY_ATR
+    BREAKER_ISOLATION_WINDOW = 5  # نفس فلسفة OB_ISOLATION_WINDOW
      # ------------------------------------------------------------------
     # 9) Final (momentum) confirmation
     # ------------------------------------------------------------------
