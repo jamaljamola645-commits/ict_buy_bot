@@ -114,6 +114,12 @@ class TelegramNotifier:
     def send_expire(self, symbol: str, reason_ar: str) -> bool:
         return self.send_text(self.state_chat_id, f"⏰ {symbol}: انتهت الصلاحية\n{reason_ar}")
 
+    def send_secondary_watch(self, symbol: str, reason_ar: str) -> bool:
+        return self.send_text(
+            self.state_chat_id,
+            f"⏳➡️👁️ {symbol}: تم تمديد المراقبة (مراقبة ثانوية)\n{reason_ar}"
+        )
+
     # ------------------------------------------------------------------
     # ⚠️ تحقق الـretracement لكن رُفضت الإشارة (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
