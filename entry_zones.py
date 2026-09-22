@@ -3,20 +3,20 @@ entry_zones.py
 ===============
 يُطبِّق سلسلة أولوية منطقة الدخول بعد كل Sweep+Displacement صالح:
 
-    FVG (الأفضل عادة)  ->  Order Block  ->  OTE (fallback هندسي أخير)
+    FVG (الأفضل عادة) -> Order Block -> Breaker Block -> OTE (fallback هندسي أخير)
 
 أول منطقة صالحة وطازجة (fresh) تُستخدم؛ لا نفتح أكثر من صفقة/pending setup على
-نفس الحدث. هذا يُوسِّع تغطية الفرص (لا نفوّت sweep+displacement صحيحين لمجرد
-عدم تشكّل فجوة سعرية) دون تعدد صفقات متضاربة على نفس الحركة.
+نفس الحدث.
 
 الشكل الموحَّد لكل منطقة (بغض النظر عن نوعها):
-    {"type": "FVG"|"OB"|"OTE", "zone_low": float, "zone_high": float,
-     "fresh": bool, "detail": dict}   # detail = القاموس الأصلي الخاص بنوعها
+    {"type": "FVG"|"OB"|"BREAKER"|"OTE", "zone_low": float, "zone_high": float,
+     "fresh": bool, "detail": dict}
 """
 
 from __future__ import annotations
 from fvg import find_fresh_fvg
 from order_block import find_order_block
+from breaker_block import find_breaker_block
 from ote_zone import find_ote_zone
 
 
@@ -41,6 +41,14 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
             "detail": ob,
         }
 
+    breaker = find_breaker_block(df_15m, sweep, atr14)
+    if breaker and breaker.get("fresh"):
+        return {
+            "type": "BREAKER",
+            "zone_low": breaker["zone_low"],
+            "zone_high": breaker["zone_high"],
+            "fresh": True, "detail": breaker}
+        
     ote = find_ote_zone(df_15m, sweep, displacement)
     if ote and ote.get("fresh"):
         return {
