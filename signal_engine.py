@@ -105,7 +105,8 @@ def build_signal(
     if risk <= 0:
         return {"rejected": True, "reason": "invalid_risk_non_positive"}
 
-    tp2 = find_opposing_liquidity(df_4h_htf, entry)
+    atr_htf = atr(df_4h_htf, 14)   # atr مستوردة أصلًا في أعلى الملف
+    tp2 = find_opposing_liquidity(df_4h_htf, entry, atr_htf)
     if tp2 is None:
         return {"rejected": True, "reason": "no_opposing_liquidity_target"}
 
