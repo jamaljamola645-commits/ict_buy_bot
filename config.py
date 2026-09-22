@@ -224,3 +224,5 @@ class Config:
     # ------------------------------------------------------------------
     SIGNAL_COOLDOWN_MINUTES = 240
     EXPIRED_SETUP_REDETECT_COOLDOWN_MINUTES = 60   # initial hypothesis -- يمنع إعادة إعلان نفس حدث Sweep فور انتهاء صلاحيته
+    SECONDARY_WATCH_ENABLED = True
+    SECONDARY_WATCH_EXPIRY_CANDLES = 48   # initial hypothesis -- نافذة إضافية (~12 ساعة على 15m) بعد انتهاء SETUP_EXPIRY_CANDLES قبل الحذف النهائي
