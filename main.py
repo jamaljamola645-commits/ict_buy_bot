@@ -113,6 +113,10 @@ REJECTION_REASONS_AR = {
     "non_positive_expected_value": "القيمة المتوقعة (EV) سلبية",
     "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
 }
+SECONDARY_WATCH_REASONS_AR = {
+    "no_retracement_before_expiry": "لم يصل السعر لمنطقة الدخول خلال النافذة الأساسية -- تم تمديد المراقبة",
+    "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد خلال النافذة الأساسية -- تم تمديد المراقبة",
+}
 
 
 def _format_hard_gate_failures(signal: dict) -> str:
@@ -197,6 +201,13 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
 
             if result["action"] == "WAIT":
                 state.update_pending_setup(setup)
+                continue
+              
+            if result["action"] == "SECONDARY_WATCH_ENTER":
+                reason_ar = SECONDARY_WATCH_REASONS_AR.get(result["reason"], result["reason"])
+                log.info(f"{symbol}: setup دخل مراقبة ثانوية ({reason_ar})")
+                state.update_pending_setup(setup)  #يبقى محفوظًا بحالته الجديدة -- لا يُحذف
+                notifier.send_secondary_watch(symbol, reason_ar) 
                 continue
 
             if result["action"] in ("CANCEL", "EXPIRE"):
