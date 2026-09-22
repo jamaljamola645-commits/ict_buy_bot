@@ -282,6 +282,12 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     reason_ar = REJECTION_REASONS_AR.get(signal.get("reason"), signal.get("reason", "غير معروف"))
                     details = _format_hard_gate_failures(signal) if signal.get("reason") == "hard_gate_failed" else ""
                     notifier.send_rejected(symbol, reason_ar, details)
+                    # جديد: منع إعادة إعلان نفس حدث الـSweep فورًا بعد رفض الإشارة
+                    # (نفس آلية EXPIRE أعلاه -- هذا هو الخلل الذي رصدناه في سجل SPCXB)
+                    state.mark_setup_expired(
+                        symbol, setup.swing_low, setup.sweep_low,
+                        Config.EXPIRED_SETUP_REDETECT_COOLDOWN_MINUTES,
+                    )
                     continue
 
                 log.info(f"{symbol}: ✅ إشارة شراء — Score={signal['score']} ({signal['rating']})")
