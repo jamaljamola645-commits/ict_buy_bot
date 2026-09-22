@@ -36,6 +36,15 @@ def find_order_block(df_15m, displacement_idx: int, atr14) -> dict | None:
         if body_atr_ratio < Config.OB_MIN_BODY_ATR:
             continue  # جسم ضئيل جداً، لا يُعتبر ضغط بيع مميزاً
 
+        # جديد: يجب أن يكون قاع هذه الشمعة أدنى فعليًا من الشموع القريبة قبلها --
+        # يمنع اختيار شمعة حمراء عادية مدفونة داخل تذبذب مسطح مُختبَر مسبقًا
+        # (هذا بالضبط ما رُصد بصريًا في SAHARA وSPCXB)
+        iso_start = max(0, i - Config.OB_ISOLATION_WINDOW)
+        if i > iso_start:
+            prior_low = float(df_15m["low"].iloc[iso_start:i].min())
+            if float(df_15m["low"].iloc[i]) > prior_low:
+                continue  # ليست قاعًا محليًا جديدًا -- مجرد شمعة حمراء داخل نطاق سابق
+
         zone_low = c
         zone_high = o
 
