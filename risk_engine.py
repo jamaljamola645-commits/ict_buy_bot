@@ -7,7 +7,7 @@ risk_engine.py
 
 from __future__ import annotations
 from config import Config
-from indicators import find_swing_highs
+from indicators import find_significant_swing_highs
 
 
 def compute_stop_loss(sweep_low: float, atr_val: float) -> float:
@@ -15,13 +15,21 @@ def compute_stop_loss(sweep_low: float, atr_val: float) -> float:
     return sweep_low - Config.SL_BUFFER_ATR_MULT * atr_val
 
 
-def find_opposing_liquidity(df_htf, entry_price: float, lookback: int | None = None) -> float | None:
+def find_opposing_liquidity(df_htf, entry_price: float, atr_htf, lookback: int | None = None) -> float | None:
     """
-    أقرب Swing High فوق entry_price على فريم أعلى (مثلاً 4H) كهدف TP2
-    (أقرب سيولة معاكسة). يُرجع None إن لم يوجد مرشح مناسب.
+    أقرب Swing High **ذو دلالة بنيوية حقيقية** (بروز كافٍ عن أقرب قاع محلي،
+    بمعيار ATR) فوق entry_price على فريم أعلى (مثلاً 4H) كهدف TP2 -- بدل
+    find_swing_highs الخام التي كانت تسمح باختيار أي قمة عابرة/ضجيج كهدف،
+    ما يُنتج net_rr منخفضًا بشكل مصطنع لا علاقة له بجودة الصفقة الفعلية.
+    يُرجع None إن لم يوجد مرشح ذو دلالة كافية.
     """
     lookback = lookback or Config.OPPOSING_LIQUIDITY_LOOKBACK
-    idxs = find_swing_highs(df_htf, lookback=lookback)
+    idxs = find_significant_swing_highs(
+        df_htf,
+        atr_series=atr_htf,
+        lookback=lookback,
+        min_prominence_atr=Config.OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR,
+    )
     candidates = [
         float(df_htf["high"].iloc[i]) for i in idxs if float(df_htf["high"].iloc[i]) > entry_price
     ]
