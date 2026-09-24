@@ -4,8 +4,8 @@ order_block.py
 منطقة دخول بديلة عن الـFVG: آخر شمعة هابطة (جسمها فقط) قبل شمعة الـDisplacement
 مباشرة -- تمثل آخر ضغط بيع قبل الانعكاس الصاعد.
 
-تُستخدم كبديل ثانٍ في سلسلة الأولوية (انظر entry_zones.py): FVG -> Order Block
--> OTE، فقط عندما لا تتشكل FVG صالحة/طازجة على نفس حدث الـSweep+Displacement.
+تُستخدم كبديل ثانٍ في سلسلة الأولوية (انظر entry_zones.py): FVG -> Order Block -> OTE.
+تم إضافة ob_low كمرجع أمان لوقف الخسارة (SL Reference)، وتفصيل حالات التفاعل والامتلاء.
 """
 
 from __future__ import annotations
@@ -36,29 +36,41 @@ def find_order_block(df_15m, displacement_idx: int, atr14) -> dict | None:
         if body_atr_ratio < Config.OB_MIN_BODY_ATR:
             continue  # جسم ضئيل جداً، لا يُعتبر ضغط بيع مميزاً
 
-        # جديد: يجب أن يكون قاع هذه الشمعة أدنى فعليًا من الشموع القريبة قبلها --
-        # يمنع اختيار شمعة حمراء عادية مدفونة داخل تذبذب مسطح مُختبَر مسبقًا
-        # (هذا بالضبط ما رُصد بصريًا في SAHARA وSPCXB)
+        # فحص العزل المحلي
         iso_start = max(0, i - Config.OB_ISOLATION_WINDOW)
         if i > iso_start:
             prior_low = float(df_15m["low"].iloc[iso_start:i].min())
             if float(df_15m["low"].iloc[i]) > prior_low:
-                continue  # ليست قاعًا محليًا جديدًا -- مجرد شمعة حمراء داخل نطاق سابق
+                continue  # ليست قاعًا محليًا جديدًا
 
-        zone_low = c
-        zone_high = o
+        zone_low = c   # الإغلاق للشمعة الهابطة (جسم الشمعة)
+        zone_high = o  # الافتتاح للشمعة الهابطة
+        ob_low = float(df_15m["low"].iloc[i])  # الذيل السفلي لاستخدامه كمرجع للستوب (SL Reference)
+        ob_mid = zone_low + 0.5 * (zone_high - zone_low)
 
-        # فحص الامتلاء (fresh)
-        filled = False
+        # فحص حالات التفاعل والاختبار (Mitigation Breakdown)
+        touched = False
+        mid_tested = False
+        fully_filled = False
+
         for j in range(displacement_idx + 1, n):
-            if float(df_15m["low"].iloc[j]) <= zone_low:
-                filled = True
+            j_low = float(df_15m["low"].iloc[j])
+            if j_low <= zone_high:
+                touched = True
+            if j_low <= ob_mid:
+                mid_tested = True
+            if j_low <= zone_low:
+                fully_filled = True
                 break
 
         return {
             "zone_low": zone_low,
             "zone_high": zone_high,
-            "fresh": not filled,
+            "ob_low": ob_low,  # مرجع حساب Stop Loss
+            "fresh": not touched,  # طازجة = لم تُختبر بعد (untouched)
+            "touched": touched,
+            "mid_tested": mid_tested,
+            "fully_filled": fully_filled,
             "ob_idx": i,
         }
     return None
