@@ -4,6 +4,7 @@ liquidity_sweep.py
 الطبقة 4: Liquidity Sweep على فريم 15M.
 
 Confirmed Swing Low -> Low < SwingLow ثم Close > SwingLow (أخذ سيولة ثم استعادة)
+يدعم أخذ السيولة في شمعة (Sweep) والاستعادة (Reclaim) في نفس الشمعة أو خلال عدد محدود من الشموع التالية.
 مع قيد العمق: 0.10 ATR <= penetration <= SWEEP_MAX_ATR (حد بنيوي أولي).
 """
 
@@ -32,6 +33,9 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
     if not swing_lows:
         return None
 
+    # الحد الأقصى لعدد الشموع المسموح بها لتحقيق الـ Reclaim بعد الـ Sweep
+    max_reclaim_candles = getattr(Config, "SWEEP_MAX_RECLAIM_CANDLES", 3)
+
     for swing_idx in reversed(swing_lows):
         swing_low_price = float(df_15m["low"].iloc[swing_idx])
 
@@ -39,7 +43,7 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
         if search_start > n - 1:
             continue
 
-        # جديد: لا نبحث أبعد من MAX_PIVOT_AGE شمعة بعد القاع نفسه
+        # لا نبحث أبعد من MAX_PIVOT_AGE شمعة بعد القاع نفسه
         max_i = min(n - 1, swing_idx + Config.SWEEP_MAX_PIVOT_AGE_CANDLES)
         if max_i < search_start:
             continue
@@ -50,18 +54,36 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
                 continue
 
             candle_low = float(df_15m["low"].iloc[i])
-            candle_close = float(df_15m["close"].iloc[i])
-            reclaim_threshold = swing_low_price + (Config.SWEEP_RECLAIM_BUFFER_ATR * atr_val)
 
-            if candle_low < swing_low_price and candle_close > reclaim_threshold:
-                penetration = swing_low_price - candle_low
-                penetration_atr = penetration / atr_val
-                if Config.SWEEP_MIN_ATR <= penetration_atr <= Config.SWEEP_MAX_ATR:
-                    return {
-                        "swing_idx": swing_idx,
-                        "swing_low": swing_low_price,
-                        "sweep_idx": i,
-                        "sweep_low": candle_low,
-                        "penetration_atr": penetration_atr,
-                    }
+            # 1. فحص حدوث كسر للقاع (أخذ سيولة Sweep)
+            if candle_low < swing_low_price:
+                # 2. البحث عن شمعة الاستعادة (Reclaim) ابتداءً من شمعة الـ Sweep نفسها إلى max_reclaim_candles
+                max_r = min(n - 1, i + max_reclaim_candles)
+                for r in range(i, max_r + 1):
+                    atr_r = float(atr14.iloc[r]) if atr14.iloc[r] == atr14.iloc[r] else atr_val
+                    if not atr_r or atr_r <= 0:
+                        atr_r = atr_val
+
+                    r_close = float(df_15m["close"].iloc[r])
+                    reclaim_threshold = swing_low_price + (Config.SWEEP_RECLAIM_BUFFER_ATR * atr_r)
+
+                    if r_close > reclaim_threshold:
+                        # تم إغلاق الشمعة فوق المستوى (Reclaim ناجح)
+                        # حساب أدنى قاع سُجل في النافذة الممتدة من Sweep إلى Reclaim
+                        sweep_window_low = float(df_15m["low"].iloc[i : r + 1].min())
+                        penetration = swing_low_price - sweep_window_low
+                        penetration_atr = penetration / atr_val
+
+                        if Config.SWEEP_MIN_ATR <= penetration_atr <= Config.SWEEP_MAX_ATR:
+                            return {
+                                "swing_idx": swing_idx,
+                                "swing_low": swing_low_price,
+                                "sweep_idx": i,
+                                "reclaim_idx": r,
+                                "sweep_low": sweep_window_low,
+                                "penetration_atr": penetration_atr,
+                            }
+                        # إذا تحققت الاستعادة ولكن الاختراق كان أعمق/أقل من الشروط، نوقف البحث لهذه الشمعة
+                        break
+
     return None
