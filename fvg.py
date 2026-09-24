@@ -1,11 +1,10 @@
 """
 fvg.py
 ======
-الطبقة 7: Fresh Bullish FVG ناتج عن نفس شمعة الـdisplacement.
+الطبقة 7: Bullish FVG ناتج عن شمعة الـdisplacement.
 
 FVG = [Candle1.High, Candle3.Low] حيث Candle2 = شمعة الـdisplacement.
-"Fresh" يعني لم تُملأ (لم يعد السعر ليغلق/ينزل تحت حافتها السفلى بالكامل) منذ تكوّنها.
-ملاحظة: يتطلب اكتشاف الـFVG اكتمال الشمعة الثالثة (بعد الـdisplacement بشمعة واحدة).
+تم فصل حالات الاختبار (touched, ce_tested, fully_filled) لإتاحة مرونة في التقييم والاختبار.
 """
 
 from __future__ import annotations
@@ -27,17 +26,30 @@ def find_fresh_fvg(df_15m, displacement_idx: int) -> dict | None:
 
     fvg_low = c1_high
     fvg_high = c3_low
+    fvg_mid = fvg_low + 0.5 * (fvg_high - fvg_low)  # Consequent Encroachment (CE)
 
-    # فحص الامتلاء: هل نزل أي low لاحق إلى فوق أو داخل حافة الـFVG السفلى بالكامل (ملء تام)؟
-    filled = False
+    # فحص حالات التفاعل والاختبار بعد تكون الشمعة الثالثة
+    touched = False
+    ce_tested = False
+    fully_filled = False
+
     for i in range(c3_idx + 1, n):
-        if float(df_15m["low"].iloc[i]) <= fvg_low:
-            filled = True
+        low_i = float(df_15m["low"].iloc[i])
+        if low_i <= fvg_high:
+            touched = True
+        if low_i <= fvg_mid:
+            ce_tested = True
+        if low_i <= fvg_low:
+            fully_filled = True
             break
 
     return {
         "fvg_low": fvg_low,
         "fvg_high": fvg_high,
+        "fvg_mid": fvg_mid,
         "formed_idx": c3_idx,
-        "fresh": not filled,
+        "fresh": not touched,  # تعتبر طازجة إذا لم يمسسها السعر بعد (untouched)
+        "touched": touched,
+        "ce_tested": ce_tested,
+        "fully_filled": fully_filled,
     }
