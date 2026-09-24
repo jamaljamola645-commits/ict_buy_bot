@@ -21,6 +21,11 @@ from ote_zone import find_ote_zone
 
 
 def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | None:
+    """
+    تقييم مناطق الدخول المتاحة حسب الأولوية المحددة واسترجاع أول منطقة طازجة (fresh).
+    يضمن تمرير البيانات والتفاصيل البنيوية الجديدة بالكامل داخل القاموس detail.
+    """
+    # 1. Fair Value Gap (FVG)
     fvg = find_fresh_fvg(df_15m, displacement["displacement_idx"])
     if fvg and fvg.get("fresh"):
         return {
@@ -31,6 +36,7 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
             "detail": fvg,
         }
 
+    # 2. Order Block (OB)
     ob = find_order_block(df_15m, displacement["displacement_idx"], atr14)
     if ob and ob.get("fresh"):
         return {
@@ -41,14 +47,18 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
             "detail": ob,
         }
 
+    # 3. Breaker Block
     breaker = find_breaker_block(df_15m, sweep, atr14)
     if breaker and breaker.get("fresh"):
         return {
             "type": "BREAKER",
             "zone_low": breaker["zone_low"],
             "zone_high": breaker["zone_high"],
-            "fresh": True, "detail": breaker}
-        
+            "fresh": True,
+            "detail": breaker,
+        }
+
+    # 4. Optimal Trade Entry (OTE)
     ote = find_ote_zone(df_15m, sweep, displacement)
     if ote and ote.get("fresh"):
         return {
