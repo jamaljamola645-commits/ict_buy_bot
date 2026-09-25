@@ -189,10 +189,6 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
             ema_fast = ema(df_15m["close"], Config.CONFIRM_EMA_FAST)
             ema_slow = ema(df_15m["close"], Config.CONFIRM_EMA_SLOW)
 
-            # CVD اختياري وخفيف الطلب: يُجلب فقط عند وجود احتمال حقيقي للحاجة
-            # إليه (لمس منطقة الدخول سابقًا أو الآن) -- ليس لكل pending setup
-            # في كل دورة بلا داعٍ. فشل الجلب آمن تمامًا (None -> يُتجاوز CVD
-            # هذه الدورة، ويبقى Rejection Wick / Micro MSS كافيين للتأكيد).
             about_to_touch = float(df_15m["low"].iloc[-1]) <= setup.entry_price
             delta_info = None
             if setup.retracement_touched or about_to_touch:
@@ -207,14 +203,14 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
             if result["action"] == "SECONDARY_WATCH_ENTER":
                 reason_ar = SECONDARY_WATCH_REASONS_AR.get(result["reason"], result["reason"])
                 log.info(f"{symbol}: setup دخل مراقبة ثانوية ({reason_ar})")
-                state.update_pending_setup(setup)  #يبقى محفوظًا بحالته الجديدة -- لا يُحذف
-                log_setup_event(symbol, "SECONDARY_WATCH_ENTER", setup, reason=result["reason"])   # جديد
+                state.update_pending_setup(setup)
+                log_setup_event(symbol, "SECONDARY_WATCH_ENTER", setup, reason=result["reason"])
                 notifier.send_secondary_watch(symbol, reason_ar) 
                 continue
 
             if result["action"] in ("CANCEL", "EXPIRE"):
                 log.info(f"{symbol}: setup {result['action']} ({result['reason']})")
-                log_setup_event(symbol, result["action"], setup, reason=result["reason"])   # جديد
+                log_setup_event(symbol, result["action"], setup, reason=result["reason"])
                 state.remove_pending_setup(symbol)
                 if result["action"] == "CANCEL":
                     reason_ar = CANCEL_REASONS_AR.get(result["reason"], result["reason"])
@@ -231,7 +227,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
             if result["action"] == "TRIGGER":
                 log.info(f"{symbol}: retracement reached -> بناء الإشارة النهائية")
                 atr14 = atr(df_15m, 14)
-                df_4h = get_cached_4h(exchange, symbol, cache)  # إعادة استخدام الكاش بدل طلب منفصل
+                df_4h = get_cached_4h(exchange, symbol, cache)
                 htf = check_htf_bias(df_4h)
 
                 order_book = exchange.fetch_order_book(symbol)
@@ -245,18 +241,30 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 )
 
                 sweep_fallback = {"swing_low": setup.swing_low, "sweep_low": setup.sweep_low, "penetration_atr": None}
-                # نعيد استخراج تفاصيل sweep/displacement/zone الأصلية عبر إعادة المسح
-                # (لضمان تطابق الأرقام المستخدمة في التسجيل مع تلك المخزّنة وقت الاكتشاف)
                 detection = scan_symbol_for_new_setup(df_15m)
-                sweep_full = detection["sweep"] if detection else sweep_fallback
-                displacement_full = detection["displacement"] if detection else {"body_atr_ratio": 0}
+                
+                # حماية وتطبيع البيانات
+                sweep_full = (
+                    detection["sweep"]
+                    if (detection and isinstance(detection, dict) and isinstance(detection.get("sweep"), dict))
+                    else sweep_fallback
+                )
+                displacement_full = (
+                    detection["displacement"]
+                    if (detection and isinstance(detection, dict) and isinstance(detection.get("displacement"), dict))
+                    else {"body_atr_ratio": 0}
+                )
                 zone_fallback = {
                     "type": setup.zone_type,
                     "zone_low": setup.zone_low,
                     "zone_high": setup.zone_high,
                     "fresh": True,
                 }
-                zone_full = detection["zone"] if detection else zone_fallback
+                zone_full = (
+                    detection["zone"]
+                    if (detection and isinstance(detection, dict) and isinstance(detection.get("zone"), dict))
+                    else zone_fallback
+                )
 
                 signal = build_signal(
                     symbol=symbol,
@@ -272,7 +280,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     sweep=sweep_full,
                     displacement=displacement_full,
                     zone=zone_full,
-                    confirmation=result["confirmation"],
+                    confirmation=result.get("confirmation"),
                 )
                 log_signal_event(symbol, signal) 
 
@@ -283,8 +291,6 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     reason_ar = REJECTION_REASONS_AR.get(signal.get("reason"), signal.get("reason", "غير معروف"))
                     details = _format_hard_gate_failures(signal) if signal.get("reason") == "hard_gate_failed" else ""
                     notifier.send_rejected(symbol, reason_ar, details)
-                    # جديد: منع إعادة إعلان نفس حدث الـSweep فورًا بعد رفض الإشارة
-                    # (نفس آلية EXPIRE أعلاه -- هذا هو الخلل الذي رصدناه في سجل SPCXB)
                     state.mark_setup_expired(
                         symbol, setup.swing_low, setup.sweep_low,
                         Config.EXPIRED_SETUP_REDETECT_COOLDOWN_MINUTES,
@@ -296,19 +302,20 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
 
         except ExchangeBackoffError:
-            raise  # لا نُكمل الحلقة على بقية الرموز أثناء الحظر -- نوقف الدورة فورًا
+            raise
         except Exception as e:
             log.exception(f"{symbol}: خطأ أثناء تحديث الـpending setup: {e}")
 
 
 def _candle_snapshot(df_15m, idx) -> dict | None:
     """لقطة OHLC + الطابع الزمني لشمعة واحدة -- لأغراض signal_log فقط."""
-    if idx is None or idx < 0 or idx >= len(df_15m):
+    if idx is None or not isinstance(idx, (int, float)) or idx < 0 or idx >= len(df_15m):
         return None
-    row = df_15m.iloc[idx]
+    idx_int = int(idx)
+    row = df_15m.iloc[idx_int]
     return {
-        "idx": int(idx),
-        "timestamp": str(df_15m.index[idx]),
+        "idx": idx_int,
+        "timestamp": str(df_15m.index[idx_int]),
         "open": float(row["open"]), "high": float(row["high"]),
         "low": float(row["low"]), "close": float(row["close"]),
     }
@@ -326,27 +333,39 @@ def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: 
             df_15m_cache[symbol] = df_15m
 
             detection = scan_symbol_for_new_setup(df_15m)
-            if not detection:
+            if not detection or not isinstance(detection, dict):
                 continue
 
-            sw = detection["sweep"]
-            if state.is_same_setup_recently_expired(symbol, sw["swing_low"], sw["sweep_low"]):
+            sw = detection.get("sweep")
+            if not sw or not isinstance(sw, dict):
+                continue
+
+            if state.is_same_setup_recently_expired(symbol, sw.get("swing_low"), sw.get("sweep_low")):
+                continue
+
+            disp = detection.get("displacement")
+            if not disp or not isinstance(disp, dict):
+                continue
+
+            zone_dict = detection.get("zone")
+            if not zone_dict or not isinstance(zone_dict, dict):
                 continue
 
             setup = create_pending_setup(
-                symbol, detection["sweep"], detection["zone"], detection["atr_val"], now_ts=time.time()
+                symbol, sw, zone_dict, detection.get("atr_val", 0.0), now_ts=time.time()
             )
             state.add_pending_setup(setup)
+
+            penetration_atr_val = sw.get("penetration_atr") or 0.0
+            body_atr_ratio_val = disp.get("body_atr_ratio") or 0.0
             log.info(
                 f"{symbol}: setup جديد ({setup.zone_type}) -> entry={setup.entry_price:.6f} sl={setup.sl:.6f} "
-                f"(sweep penetration={detection['sweep']['penetration_atr']:.2f} ATR, "
-                f"displacement={detection['displacement']['body_atr_ratio']:.2f} ATR)"
+                f"(sweep penetration={penetration_atr_val:.2f} ATR, "
+                f"displacement={body_atr_ratio_val:.2f} ATR)"
             )
 
-            # جديد: لقطة كاملة بهوية دقيقة (idx + OHLC) لكل شمعة محورية -- تُغلق
-            # نهائيًا أسئلة "هل الأوردر بلوك في مكانه الصحيح؟" عبر SQL بدل صورة شارت.
-            zone_detail = detection["zone"].get("detail", {}) or {}
-            zone_type_detected = detection["zone"].get("type")
+            zone_detail = zone_dict.get("detail", {}) if isinstance(zone_dict.get("detail"), dict) else {}
+            zone_type_detected = zone_dict.get("type")
             origin_idx = zone_detail.get("ob_idx", zone_detail.get("breaker_idx", zone_detail.get("formed_idx")))
 
             isolation_window = None
@@ -356,26 +375,28 @@ def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: 
                 isolation_window = Config.BREAKER_ISOLATION_WINDOW
 
             isolation_check_lows = None
-            if origin_idx is not None and isolation_window is not None:
+            if origin_idx is not None and isinstance(origin_idx, (int, float)) and isolation_window is not None:
+                orig_int = int(origin_idx)
                 isolation_check_lows = [
-                    float(x) for x in df_15m["low"].iloc[max(0, origin_idx - isolation_window):origin_idx]
+                    float(x) for x in df_15m["low"].iloc[max(0, orig_int - isolation_window):orig_int]
                 ]
 
+            disp_idx = disp.get("displacement_idx")
             extra = {
-                "swing_idx": sw["swing_idx"],
-                "sweep_idx": sw["sweep_idx"],
-                "displacement_idx": detection["displacement"]["displacement_idx"],
-                "penetration_atr": sw["penetration_atr"],
-                "displacement_body_atr": detection["displacement"]["body_atr_ratio"],
-                "swing_candle": _candle_snapshot(df_15m, sw["swing_idx"]),
-                "sweep_candle": _candle_snapshot(df_15m, sw["sweep_idx"]),
-                "displacement_candle": _candle_snapshot(df_15m, detection["displacement"]["displacement_idx"]),
+                "swing_idx": sw.get("swing_idx"),
+                "sweep_idx": sw.get("sweep_idx"),
+                "displacement_idx": disp_idx,
+                "penetration_atr": sw.get("penetration_atr"),
+                "displacement_body_atr": disp.get("body_atr_ratio"),
+                "swing_candle": _candle_snapshot(df_15m, sw.get("swing_idx")),
+                "sweep_candle": _candle_snapshot(df_15m, sw.get("sweep_idx")),
+                "displacement_candle": _candle_snapshot(df_15m, disp_idx),
                 "zone_origin_candle": _candle_snapshot(df_15m, origin_idx),
                 "isolation_check_lows": isolation_check_lows,
             }
             log_setup_event(symbol, "NEW", setup, extra=extra)
 
-            notifier.send_new_setup(symbol, setup, detection["sweep"], detection["displacement"])
+            notifier.send_new_setup(symbol, setup, sw, disp)
         except ExchangeBackoffError:
             raise
         except Exception as e:
@@ -394,20 +415,19 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     if regime["shock"]:
         log.info(f"SHOCK regime ({regime['shock_reasons']}) -> NO NEW LONGS هذه الدورة.")
         update_pending_setups(exchange, state, notifier, regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, df_15m_cache, cache)
-        # تحديث الحالة المخزنة للرد على الأوامر
         notifier.update_state(regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, 0, 0)
         return
     if not regime["trend_ok"] or not regime["vol_regime_ok"]:
         log.info("BTC regime غير مقبول -> تخطي البحث عن setups جديدة هذه الدورة.")
 
-    # 1) Universe + Market Breadth (Breadth مُخزَّن مؤقتًا -- انظر get_or_refresh_breadth)
+    # 1) Universe + Market Breadth
     universe = exchange.get_usdt_spot_universe()
     log.info(f"عدد الأصول ضمن العالم (universe): {len(universe)}")
 
     breadth = get_or_refresh_breadth(exchange, universe, cache)
     log.info(f"Market Breadth: {breadth['breadth_pct']:.1f}% ({breadth['status']})")
 
-    # 2) تحديث الـpending setups أولًا (بغض النظر عن السماح بصفقات جديدة)
+    # 2) تحديث الـpending setups أولًا
     update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
 
     # 3) البحث عن setups جديدة فقط إذا كانت بيئة السوق تسمح
@@ -418,7 +438,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
             high_quality_only = breadth["breadth_pct"] < Config.BREADTH_STRONG_MIN
             scan_for_new_setups(exchange, state, notifier, universe, high_quality_only, df_15m_cache)
 
-    # تحديث الحالة المخزنة للرد على الأوامر (بعد كل التحديثات)
+    # تحديث الحالة المخزنة للرد على الأوامر
     pending_count = len(state.data.get("pending_setups", {}))
     now = time.time()
     cooldown_count = sum(1 for exp in state.data.get("sent_signals", {}).values() if exp > now)
@@ -437,32 +457,23 @@ def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
 def main():
     exchange = ExchangeClient()
     
-    # ================================================================
-    # 🔧 إصلاح مشكلة Telegram 400: التأكد من أن المعرفات غير فارغة
-    # ================================================================
-    # نأخذ المعرفات من Config، مع fallback ذكي:
-    # - إذا كان TELEGRAM_STATE_CHAT_ID فارغاً، استخدم TELEGRAM_CHAT_ID
-    # - وإذا كان TELEGRAM_CHAT_ID أيضاً فارغاً، استخدم TELEGRAM_SIGNAL_CHAT_ID إن وجد
     signal_chat = Config.TELEGRAM_CHAT_ID or Config.TELEGRAM_SIGNAL_CHAT_ID
     state_chat = Config.TELEGRAM_STATE_CHAT_ID or Config.TELEGRAM_CHAT_ID
     
-    # إذا بقي أي منهما فارغاً، سجل تحذيراً واضحاً
     if not signal_chat:
         log.warning("⚠️ TELEGRAM_CHAT_ID و TELEGRAM_SIGNAL_CHAT_ID فارغان! لن تُرسل إشارات الشراء.")
     if not state_chat:
         log.warning("⚠️ TELEGRAM_STATE_CHAT_ID و TELEGRAM_CHAT_ID فارغان! لن تُرسل تقارير المتابعة.")
-        # إذا كان state_chat فارغاً، حاول استخدام signal_chat كحل أخير
         state_chat = state_chat or signal_chat
     
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
     
-    # بدء الاستماع للأوامر عبر Telegram
     notifier.start_polling()
     log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch)")
     
     state = StateStore(Config.STATE_FILE)
     cache = RuntimeCache()
-    ensure_schema()   # جديد -- تهيئة جدول signal_events في Neon عند بدء التشغيل
+    ensure_schema()
   
     log.info("=" * 60)
     log.info("ICT Buy Algorithm Bot — بدء التشغيل")
@@ -475,7 +486,7 @@ def main():
         try:
             scan_cycle(exchange, state, notifier, cache)
         except ExchangeBackoffError as e:
-            sleep_for = max(e.remaining_seconds, 30) + 15  # هامش أمان إضافي فوق مدة التهدئة المتبقية
+            sleep_for = max(e.remaining_seconds, 30) + 15
             log.error(f"⏸️  تهدئة إجبارية بسبب حظر Binance -- نوم {sleep_for:.0f} ثانية قبل المحاولة القادمة.")
             time.sleep(sleep_for)
             continue
