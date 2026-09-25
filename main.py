@@ -32,7 +32,7 @@ import os
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from dataclasses import dataclass, field
-from signal_log import log_signal_event, ensure_schema
+from signal_log import log_signal_event, ensure_schema, log_setup_event
 
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
@@ -208,11 +208,13 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 reason_ar = SECONDARY_WATCH_REASONS_AR.get(result["reason"], result["reason"])
                 log.info(f"{symbol}: setup دخل مراقبة ثانوية ({reason_ar})")
                 state.update_pending_setup(setup)  #يبقى محفوظًا بحالته الجديدة -- لا يُحذف
+                log_setup_event(symbol, "SECONDARY_WATCH_ENTER", setup, reason=result["reason"])   # جديد
                 notifier.send_secondary_watch(symbol, reason_ar) 
                 continue
 
             if result["action"] in ("CANCEL", "EXPIRE"):
                 log.info(f"{symbol}: setup {result['action']} ({result['reason']})")
+                log_setup_event(symbol, result["action"], setup, reason=result["reason"])   # جديد
                 state.remove_pending_setup(symbol)
                 if result["action"] == "CANCEL":
                     reason_ar = CANCEL_REASONS_AR.get(result["reason"], result["reason"])
@@ -220,7 +222,6 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 else:
                     reason_ar = EXPIRE_REASONS_AR.get(result["reason"], result["reason"])
                     notifier.send_expire(symbol, reason_ar)
-                    # جديد: منع إعادة اكتشاف نفس الحدث فورًا
                     state.mark_setup_expired(
                         symbol, setup.swing_low, setup.sweep_low,
                         Config.EXPIRED_SETUP_REDETECT_COOLDOWN_MINUTES,
@@ -300,12 +301,25 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
             log.exception(f"{symbol}: خطأ أثناء تحديث الـpending setup: {e}")
 
 
+def _candle_snapshot(df_15m, idx) -> dict | None:
+    """لقطة OHLC + الطابع الزمني لشمعة واحدة -- لأغراض signal_log فقط."""
+    if idx is None or idx < 0 or idx >= len(df_15m):
+        return None
+    row = df_15m.iloc[idx]
+    return {
+        "idx": int(idx),
+        "timestamp": str(df_15m.index[idx]),
+        "open": float(row["open"]), "high": float(row["high"]),
+        "low": float(row["low"]), "close": float(row["close"]),
+    }
+
+
 def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: bool, df_15m_cache) -> None:
     for symbol in universe:
         if state.is_in_cooldown(symbol):
             continue
         if state.get_pending_setup(symbol):
-            continue  # قيد التتبع بالفعل
+            continue
 
         try:
             df_15m = exchange.fetch_ohlcv_df(symbol, "15m", limit=Config.SWEEP_SWING_LOOKBACK + 60)
@@ -314,8 +328,7 @@ def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: 
             detection = scan_symbol_for_new_setup(df_15m)
             if not detection:
                 continue
-              
-            # جديد: تجاهل إن كان هذا نفس حدث Sweep الذي انتهت صلاحيته للتو
+
             sw = detection["sweep"]
             if state.is_same_setup_recently_expired(symbol, sw["swing_low"], sw["sweep_low"]):
                 continue
@@ -329,6 +342,39 @@ def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: 
                 f"(sweep penetration={detection['sweep']['penetration_atr']:.2f} ATR, "
                 f"displacement={detection['displacement']['body_atr_ratio']:.2f} ATR)"
             )
+
+            # جديد: لقطة كاملة بهوية دقيقة (idx + OHLC) لكل شمعة محورية -- تُغلق
+            # نهائيًا أسئلة "هل الأوردر بلوك في مكانه الصحيح؟" عبر SQL بدل صورة شارت.
+            zone_detail = detection["zone"].get("detail", {}) or {}
+            zone_type_detected = detection["zone"].get("type")
+            origin_idx = zone_detail.get("ob_idx", zone_detail.get("breaker_idx", zone_detail.get("formed_idx")))
+
+            isolation_window = None
+            if zone_type_detected == "OB":
+                isolation_window = Config.OB_ISOLATION_WINDOW
+            elif zone_type_detected == "BREAKER":
+                isolation_window = Config.BREAKER_ISOLATION_WINDOW
+
+            isolation_check_lows = None
+            if origin_idx is not None and isolation_window is not None:
+                isolation_check_lows = [
+                    float(x) for x in df_15m["low"].iloc[max(0, origin_idx - isolation_window):origin_idx]
+                ]
+
+            extra = {
+                "swing_idx": sw["swing_idx"],
+                "sweep_idx": sw["sweep_idx"],
+                "displacement_idx": detection["displacement"]["displacement_idx"],
+                "penetration_atr": sw["penetration_atr"],
+                "displacement_body_atr": detection["displacement"]["body_atr_ratio"],
+                "swing_candle": _candle_snapshot(df_15m, sw["swing_idx"]),
+                "sweep_candle": _candle_snapshot(df_15m, sw["sweep_idx"]),
+                "displacement_candle": _candle_snapshot(df_15m, detection["displacement"]["displacement_idx"]),
+                "zone_origin_candle": _candle_snapshot(df_15m, origin_idx),
+                "isolation_check_lows": isolation_check_lows,
+            }
+            log_setup_event(symbol, "NEW", setup, extra=extra)
+
             notifier.send_new_setup(symbol, setup, detection["sweep"], detection["displacement"])
         except ExchangeBackoffError:
             raise
