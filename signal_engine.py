@@ -34,21 +34,34 @@ def scan_symbol_for_new_setup(df_15m) -> dict | None:
     بعد إلى شروط السوق العامة/جودة الأصل (تلك تُفحص كـ hard gates بشكل منفصل).
     منطقة الدخول تُختار بأولوية FVG -> Order Block -> OTE (انظر entry_zones.py).
     """
-    atr14 = atr(df_15m, 14)
-
-    sweep = find_liquidity_sweep(df_15m, atr14)
-    if not sweep:
+    if df_15m is None or df_15m.empty:
         return None
 
-    displacement = find_displacement(df_15m, sweep["sweep_idx"], atr14)
-    if not displacement:
+    atr14 = atr(df_15m, 14)
+    if atr14 is None or atr14.empty:
+        return None
+
+    sweep = find_liquidity_sweep(df_15m, atr14)
+    if not sweep or not isinstance(sweep, dict):
+        return None
+
+    sweep_idx = sweep.get("sweep_idx")
+    if sweep_idx is None or not isinstance(sweep_idx, (int, float)):
+        return None
+
+    displacement = find_displacement(df_15m, int(sweep_idx), atr14)
+    if not displacement or not isinstance(displacement, dict):
         return None
 
     zone = find_entry_zone(df_15m, sweep, displacement, atr14)
-    if not zone:
+    if not zone or not isinstance(zone, dict):
         return None
 
-    atr_val = float(atr14.iloc[displacement["displacement_idx"]])
+    disp_idx = displacement.get("displacement_idx")
+    if disp_idx is None or not isinstance(disp_idx, (int, float)):
+        return None
+
+    atr_val = float(atr14.iloc[int(disp_idx)])
 
     return {
         "sweep": sweep,
@@ -68,14 +81,18 @@ def check_hard_gates(
     zone: dict | None,
     net_rr: float | None,
 ) -> dict:
+    regime = regime if isinstance(regime, dict) else {}
+    htf_bias = htf_bias if isinstance(htf_bias, dict) else {}
+    asset_quality = asset_quality if isinstance(asset_quality, dict) else {}
+
     gates = {
         "no_btc_shock": not regime.get("shock", True),
         "market_regime_acceptable": bool(regime.get("trend_ok")) and bool(regime.get("vol_regime_ok")),
         "asset_liquid_enough": bool(asset_quality.get("passed")),
         "htf_bullish_structure": bool(htf_bias.get("trend_ok")),
-        "valid_liquidity_sweep": sweep is not None,
-        "valid_displacement": displacement is not None,
-        "fresh_entry_zone": bool(zone and zone.get("fresh")),
+        "valid_liquidity_sweep": isinstance(sweep, dict) and bool(sweep),
+        "valid_displacement": isinstance(displacement, dict) and bool(displacement),
+        "fresh_entry_zone": isinstance(zone, dict) and bool(zone.get("fresh")),
         "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_NET_RR),
     }
     return {"passed": all(gates.values()), "gates": gates}
@@ -101,11 +118,20 @@ def build_signal(
     يبني الإشارة النهائية بعد تفعيل الدخول (retracement تحقق). يُرجع dict يحتوي دومًا
     "rejected": True/False. عند True يوضح السبب (hard gate فاشل / EV سلبي / score ضعيف).
     """
+    sweep = sweep if isinstance(sweep, dict) else {}
+    displacement = displacement if isinstance(displacement, dict) else {}
+    zone = zone if isinstance(zone, dict) else {}
+    regime = regime if isinstance(regime, dict) else {}
+    breadth = breadth if isinstance(breadth, dict) else {}
+    htf_bias = htf_bias if isinstance(htf_bias, dict) else {}
+    asset_quality = asset_quality if isinstance(asset_quality, dict) else {}
+    confirmation = confirmation if isinstance(confirmation, dict) else {}
+
     risk = entry - sl
     if risk <= 0:
         return {"rejected": True, "reason": "invalid_risk_non_positive"}
 
-    atr_htf = atr(df_4h_htf, 14)   # atr مستوردة أصلًا في أعلى الملف
+    atr_htf = atr(df_4h_htf, 14)
     tp2 = find_opposing_liquidity(df_4h_htf, entry, atr_htf)
     if tp2 is None:
         return {"rejected": True, "reason": "no_opposing_liquidity_target"}
@@ -166,8 +192,8 @@ def build_signal(
         "score": score["total"],
         "rating": score["rating"],
         "score_breakdown": score["breakdown"],
-        "sweep_penetration_atr": sweep["penetration_atr"],
-        "displacement_body_atr": displacement["body_atr_ratio"],
+        "sweep_penetration_atr": sweep.get("penetration_atr"),
+        "displacement_body_atr": displacement.get("body_atr_ratio"),
         "rvol": rvol_val,
         "entry_zone_type": zone.get("type", "FVG"),
         "btc_regime_status": (
