@@ -21,6 +21,9 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
     يجب تجربة المرشحين من الأحدث إلى الأقدم حتى نجد Swing Low تم فعلًا اختراقه
     واستعادته بشمعة لاحقة ضمن حدود الـATR المسموحة.
     """
+    if df_15m is None or df_15m.empty or atr14 is None or len(atr14) == 0:
+        return None
+
     n = len(df_15m)
     swing_lows = find_significant_swing_lows(
         df_15m,
@@ -76,10 +79,10 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
 
                         if Config.SWEEP_MIN_ATR <= penetration_atr <= Config.SWEEP_MAX_ATR:
                             return {
-                                "swing_idx": swing_idx,
+                                "swing_idx": int(swing_idx),
                                 "swing_low": swing_low_price,
-                                "sweep_idx": i,
-                                "reclaim_idx": r,
+                                "sweep_idx": int(i),
+                                "reclaim_idx": int(r),
                                 "sweep_low": sweep_window_low,
                                 "penetration_atr": penetration_atr,
                             }
