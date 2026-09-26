@@ -211,7 +211,7 @@ class Config:
         "htf_trend": 20,
         "liquidity_sweep": 15,
         "displacement": 15,
-        "fvg_quality": 10,
+        "entry_zone_quality": 10,
         "volume": 10,
         "momentum": 5,
         "execution_quality": 5,
