@@ -266,6 +266,19 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     else zone_fallback
                 )
 
+                # تصحيح جوهري: نستخدم اللقطة المحفوظة وقت إنشاء الـSetup بدل
+                # إعادة مسح السوق -- إعادة المسح قد تكتشف حدثًا مختلفًا كليًا
+                # عن الذي أنشأ هذا الـSetup فعليًا (خلل هوية إشارة حقيقي)، وكانت
+                # تُسبب أيضًا انهيارًا صامتًا (TypeError) عند فشلها كليًا.
+                snapshot = setup.detection_snapshot or {}
+                sweep_full = snapshot.get("sweep") or {
+                    "swing_low": setup.swing_low, "sweep_low": setup.sweep_low, "penetration_atr": 0.0,
+                }
+                displacement_full = snapshot.get("displacement") or {"body_atr_ratio": 0.0}
+                zone_full = snapshot.get("zone") or {
+                    "type": setup.zone_type, "zone_low": setup.zone_low, "zone_high": setup.zone_high, "fresh": True,
+                }
+
                 signal = build_signal(
                     symbol=symbol,
                     entry=setup.entry_price,
