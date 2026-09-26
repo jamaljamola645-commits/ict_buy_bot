@@ -35,7 +35,7 @@ from state_store import PendingSetup
 from risk_engine import compute_stop_loss
 
 
-def create_pending_setup(symbol: str, sweep: dict, zone: dict, atr_val: float, now_ts: float) -> PendingSetup:
+def create_pending_setup(symbol: str, sweep: dict, displacement: dict, zone: dict, atr_val: float, now_ts: float) -> PendingSetup:
     """
     zone: القاموس الموحَّد الناتج عن entry_zones.find_entry_zone() --
     {"type": "FVG"|"OB"|"OTE", "zone_low":..., "zone_high":..., "fresh": True, ...}
@@ -58,6 +58,7 @@ def create_pending_setup(symbol: str, sweep: dict, zone: dict, atr_val: float, n
         created_at_ts=now_ts,
         expires_after_candles=Config.SETUP_EXPIRY_CANDLES,
         zone_type=zone.get("type", "FVG"),
+        detection_snapshot={"sweep": sweep, "displacement": displacement, "zone": zone},
     )
 
 
