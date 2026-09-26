@@ -48,6 +48,11 @@ class PendingSetup:
     # (انظر التعليق في entry_engine.py). None افتراضيًا لتوافق bot_state.json القديم.
     last_evaluated_candle_ts: object = None
 
+    # جديد: لقطة كاملة لـsweep/displacement/zone وقت الاكتشاف -- تُستخدم عند
+    # TRIGGER بدل إعادة مسح السوق (كانت قد تكتشف حدثًا مختلفًا كليًا). {}
+    # افتراضيًا لتوافق bot_state.json قديم (يُفعَّل fallback آمن تلقائيًا حينها).
+    detection_snapshot: dict = field(default_factory=dict)
+
     @property
     def zone_low(self) -> float:
         return self.fvg_low
