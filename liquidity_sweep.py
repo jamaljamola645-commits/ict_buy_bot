@@ -87,6 +87,6 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
                                 "penetration_atr": penetration_atr,
                             }
                         # إذا تحققت الاستعادة ولكن الاختراق كان أعمق/أقل من الشروط، نوقف البحث لهذه الشمعة
-                        break
+                        continue
 
     return None
