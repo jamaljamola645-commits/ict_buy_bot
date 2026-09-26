@@ -174,6 +174,11 @@ def build_signal(
     }
     score = compute_quality_score(components)
 
+    breadth_pct = breadth.get("breadth_pct", 0.0)
+    medium_breadth = Config.BREADTH_WEAK_MIN <= breadth_pct < Config.BREADTH_STRONG_MIN
+    if medium_breadth and score["rating"] not in ("STRONG", "PREMIUM"):
+        return {"rejected": True, "reason": "breadth_medium_requires_strong_setup", "score": score, "net_rr": net_rr}
+      
     if score["total"] < Config.SCORE_INVALID_MAX:
         return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr}
 
