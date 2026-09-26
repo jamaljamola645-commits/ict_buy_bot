@@ -334,7 +334,7 @@ def _candle_snapshot(df_15m, idx) -> dict | None:
     }
 
 
-def scan_for_new_setups(exchange, state, notifier, universe, high_quality_only: bool, df_15m_cache) -> None:
+def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache) -> None:
     for symbol in universe:
         if state.is_in_cooldown(symbol):
             continue
@@ -449,7 +449,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
             log.info("Market breadth ضعيف جدًا -> لا صفقات جديدة هذه الدورة.")
         else:
             high_quality_only = breadth["breadth_pct"] < Config.BREADTH_STRONG_MIN
-            scan_for_new_setups(exchange, state, notifier, universe, high_quality_only, df_15m_cache)
+            scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache)
 
     # تحديث الحالة المخزنة للرد على الأوامر
     pending_count = len(state.data.get("pending_setups", {}))
