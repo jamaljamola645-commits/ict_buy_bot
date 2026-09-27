@@ -77,7 +77,7 @@ from config import Config
 from exchange_client import ExchangeClient, ExchangeBackoffError
 from telegram_notifier import TelegramNotifier
 from state_store import StateStore
-from indicators import ema, rsi, atr
+from indicators import ema, rsi, atr, adaptive_rvol
 from market_regime import compute_btc_regime
 from market_breadth import compute_market_breadth
 from asset_quality import check_asset_quality
@@ -240,6 +240,28 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     listing_age_days=exchange.get_listing_age_days(symbol),
                 )
 
+                # جديد: حساب RVOL الفعلي بدل rvol_val=None الثابت. يتطلب نافذة
+                # 15m أطول بكثير من df_15m المستخدم لبقية الفحوصات (80 شمعة لا
+                # تكفي لـadaptive_rvol التي تحتاج تاريخًا بعدد أيام RVOL_LOOKBACK_DAYS)
+                # -- لذلك طلب مخصص هنا فقط عند TRIGGER (حدث نادر)، وليس كل دورة.
+                # الحد الأقصى 960 (~10 أيام) بدل RVOL_LOOKBACK_DAYS الكامل (20 يومًا
+                # = 1920 شمعة) لأن حد Binance الأقصى للطلب الواحد هو 1000 شمعة؛
+                # adaptive_rvol تتعامل بأمان مع تاريخ أقل (تحتاج 3 نقاط مقارنة
+                # كحد أدنى فقط، وليس 20 بالضرورة).
+                bars_per_day = (24 * 60) // Config.BAR_MINUTES_15M
+                rvol_limit = min(Config.RVOL_LOOKBACK_DAYS * bars_per_day + 20, 960)
+                rvol_val = None
+                try:
+                    df_15m_rvol = exchange.fetch_ohlcv_df(symbol, "15m", limit=rvol_limit)
+                    rvol_series = adaptive_rvol(
+                        df_15m_rvol, lookback_days=Config.RVOL_LOOKBACK_DAYS, bar_minutes=Config.BAR_MINUTES_15M
+                    )
+                    last_rvol = rvol_series.iloc[-1] if len(rvol_series) else None
+                    if last_rvol is not None and last_rvol == last_rvol:  # فحص NaN بنفس أسلوب بقية الملفات
+                        rvol_val = float(last_rvol)
+                except Exception as e:
+                    log.debug(f"{symbol}: فشل حساب RVOL ({e}) -- سيُستخدم None بأمان (نفس السلوك القديم كـfallback فقط)")
+
                 # تصحيح جوهري: نستخدم اللقطة المحفوظة وقت إنشاء الـSetup بدل
                 # إعادة مسح السوق -- إعادة المسح قد تكتشف حدثًا مختلفًا كليًا
                 # عن الذي أنشأ هذا الـSetup فعليًا (خلل هوية إشارة حقيقي)، وكانت
@@ -265,7 +287,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     breadth=breadth,
                     htf_bias=htf,
                     asset_quality=aq,
-                    rvol_val=None,
+                    rvol_val=rvol_val,
                     sweep=sweep_full,
                     displacement=displacement_full,
                     zone=zone_full,
