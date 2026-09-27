@@ -240,37 +240,13 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     listing_age_days=exchange.get_listing_age_days(symbol),
                 )
 
-                sweep_fallback = {"swing_low": setup.swing_low, "sweep_low": setup.sweep_low, "penetration_atr": None}
-                detection = scan_symbol_for_new_setup(df_15m)
-                
-                # حماية وتطبيع البيانات
-                sweep_full = (
-                    detection["sweep"]
-                    if (detection and isinstance(detection, dict) and isinstance(detection.get("sweep"), dict))
-                    else sweep_fallback
-                )
-                displacement_full = (
-                    detection["displacement"]
-                    if (detection and isinstance(detection, dict) and isinstance(detection.get("displacement"), dict))
-                    else {"body_atr_ratio": 0}
-                )
-                zone_fallback = {
-                    "type": setup.zone_type,
-                    "zone_low": setup.zone_low,
-                    "zone_high": setup.zone_high,
-                    "fresh": True,
-                }
-                zone_full = (
-                    detection["zone"]
-                    if (detection and isinstance(detection, dict) and isinstance(detection.get("zone"), dict))
-                    else zone_fallback
-                )
-
                 # تصحيح جوهري: نستخدم اللقطة المحفوظة وقت إنشاء الـSetup بدل
                 # إعادة مسح السوق -- إعادة المسح قد تكتشف حدثًا مختلفًا كليًا
                 # عن الذي أنشأ هذا الـSetup فعليًا (خلل هوية إشارة حقيقي)، وكانت
                 # تُسبب أيضًا انهيارًا صامتًا (TypeError) عند فشلها كليًا.
-                snapshot = setup.detection_snapshot or {}
+                # getattr بدل الوصول المباشر: يبقى آمنًا حتى لو لم يُحدَّث
+                # state_store.py بعد لإضافة حقل detection_snapshot.
+                snapshot = getattr(setup, "detection_snapshot", None) or {}
                 sweep_full = snapshot.get("sweep") or {
                     "swing_low": setup.swing_low, "sweep_low": setup.sweep_low, "penetration_atr": 0.0,
                 }
@@ -365,7 +341,7 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache) -> No
                 continue
 
             setup = create_pending_setup(
-                symbol, sw, zone_dict, detection.get("atr_val", 0.0), now_ts=time.time()
+                symbol, sw, disp, zone_dict, detection.get("atr_val", 0.0), now_ts=time.time()
             )
             state.add_pending_setup(setup)
 
