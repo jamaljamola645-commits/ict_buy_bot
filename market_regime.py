@@ -48,7 +48,12 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
 
     price_above_slow = bool(close.iloc[-1] > ema_slow.iloc[-1])
     fast_above_slow = bool(ema_fast.iloc[-1] > ema_slow.iloc[-1])
-    fast_slope_up = bool((ema_fast.iloc[-1] - ema_fast.iloc[-2]) > 0)
+
+    fast_slope_up = bool(
+        len(ema_fast) > Config.BTC_EMA_SLOPE_LOOKBACK_BARS
+        and (ema_fast.iloc[-1] - ema_fast.iloc[-1 - Config.BTC_EMA_SLOPE_LOOKBACK_BARS])
+            > Config.BTC_EMA_SLOPE_MIN_PCT * ema_fast.iloc[-1 - Config.BTC_EMA_SLOPE_LOOKBACK_BARS]
+    )
     rsi_value = float(rsi14.iloc[-1]) if not pd.isna(rsi14.iloc[-1]) else None
     rsi_ok = bool(rsi_value is not None and rsi_value > Config.BTC_RSI_MIN)
 
