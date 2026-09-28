@@ -434,6 +434,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     # 1) Universe + Market Breadth
     universe = exchange.get_usdt_spot_universe()
     log.info(f"عدد الأصول ضمن العالم (universe): {len(universe)}")
+    log.info(f"Universe ({len(universe)}): {sorted(universe)}")
 
     breadth = get_or_refresh_breadth(exchange, universe, cache)
     log.info(f"Market Breadth: {breadth['breadth_pct']:.1f}% ({breadth['status']})")
