@@ -47,8 +47,8 @@ class Config:
     VOL_PCTL_HIGH = 85
 
     # Shock detection
-    SHOCK_RETURN_ATR_MULT = 2.5      # |return 1H| > 2.5 × (ATR14/Close)
-    SHOCK_RANGE_MULT = 2.5           # range 1H > 2.5 × median range
+    SHOCK_RETURN_ATR_MULT = 2.5      # هبوط 1H بأكثر من 2.5 × (ATR14/Close) (هبوطي فقط)
+    SHOCK_RANGE_MULT = 2.5           # range 1H > 2.5 × median range (مع شمعة هابطة وحجم شاذ فقط)
     SHOCK_RANGE_LOOKBACK = 48        # آخر 48 شمعة 1H لحساب median range
     SHOCK_VOL_LOOKBACK = 48
     SHOCK_VOL_ZSCORE_MIN = 2.0
