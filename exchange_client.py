@@ -179,6 +179,11 @@ class ExchangeClient:
                 continue
             if market.get("quote") != "USDT":
                 continue
+
+            excluded = getattr(Config, "EXCLUDED_BASE_ASSETS", set())
+            if market.get("base") in excluded:
+                continue
+              
             if not market.get("active", True):
                 continue
             ticker = tickers.get(symbol)
