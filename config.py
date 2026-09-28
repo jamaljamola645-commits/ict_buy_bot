@@ -41,6 +41,8 @@ class Config:
     BTC_RSI_MIN = 40
     BTC_1H_CANDLES = 400          # يكفي لحساب EMA200 + نافذة التقلب
 
+    BTC_EMA_SLOPE_LOOKBACK_BARS = 3     # initial hypothesis -- بدل مقارنة شمعة واحدة فقط
+    BTC_EMA_SLOPE_MIN_PCT = 0.0005      # initial hypothesis -- 0.05% كحد أدنى، حتى لا يُحتسب تذبذب ضئيل كـ"هبوط"
     # Volatility regime: percentile of ATR14/Close على آخر N يوم (1H bars)
     VOL_LOOKBACK_DAYS = 30
     VOL_PCTL_LOW = 20
