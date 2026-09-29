@@ -3,9 +3,13 @@ signal_engine.py
 =================
 المنسّق (orchestrator) الذي يربط كل الطبقات معًا:
   1) scan_symbol_for_new_setup(): يبحث عن Sweep -> Displacement -> منطقة دخول
-     (FVG ثم Order Block ثم OTE، انظر entry_zones.py) جديدة على رمز واحد.
+     (FVG ثم Order Block ثم Breaker Block ثم OTE، انظر entry_zones.py) جديدة
+     على رمز واحد.
   2) check_hard_gates(): يتحقق من الشروط الإلزامية الثمانية (NO TRADE إذا فشل أي منها).
-  3) build_signal(): يبني إشارة الشراء النهائية (SL/TP/Net RR/EV/Score) بعد تفعيل الدخول.
+  3) build_signal(): يبني إشارة الشراء النهائية (SL/TP/Net RR/EV/Score) بعد تفعيل الدخول،
+     مع بوابة جودة إضافية عند Market Breadth متوسط (40-55%): تُشترَط حينها إشارة
+     STRONG/PREMIUM فقط (بدل قبول أي إشارة تتجاوز SCORE_INVALID_MAX) -- هذا هو التطبيق
+     الفعلي لسياسة "high_quality_only" التي كانت محسوبة في main.py دون أي أثر عملي.
 """
 
 from __future__ import annotations
@@ -28,11 +32,14 @@ from scoring import (
 )
 
 
-def scan_symbol_for_new_setup(df_15m) -> dict | None:
+def scan_symbol_for_new_setup(df_15m, df_1h=None) -> dict | None:
     """
     يبحث عن setup جديد (sweep + displacement + منطقة دخول طازجة) بدون النظر
     بعد إلى شروط السوق العامة/جودة الأصل (تلك تُفحص كـ hard gates بشكل منفصل).
-    منطقة الدخول تُختار بأولوية FVG -> Order Block -> OTE (انظر entry_zones.py).
+    منطقة الدخول تُختار بأولوية FVG -> Order Block -> Breaker Block -> OTE
+    (انظر entry_zones.py). df_1h اختياري: يُستخدم لبحث Order Block/Breaker
+    Block على فريم الساعة بدل 15 دقيقة (انظر entry_zones.py للتفاصيل)؛ تمريره
+    None يعيد السلوك القديم بالكامل على 15 دقيقة تلقائيًا.
     """
     if df_15m is None or df_15m.empty:
         return None
@@ -49,16 +56,19 @@ def scan_symbol_for_new_setup(df_15m) -> dict | None:
     if sweep_idx is None or not isinstance(sweep_idx, (int, float)):
         return None
 
-    displacement = find_displacement(df_15m, int(sweep_idx), atr14)
+    # يُمرَّر sweep كاملًا (وليس sweep_idx فقط) -- displacement.py الحالي يحتاج
+    # القاموس كاملاً ليستخرج reclaim_idx (نافذة الاستعادة متعددة الشموع)
+    displacement = find_displacement(df_15m, sweep, atr14)
     if not displacement or not isinstance(displacement, dict):
-        return None
-
-    zone = find_entry_zone(df_15m, sweep, displacement, atr14)
-    if not zone or not isinstance(zone, dict):
         return None
 
     disp_idx = displacement.get("displacement_idx")
     if disp_idx is None or not isinstance(disp_idx, (int, float)):
+        return None
+
+    atr14_1h = atr(df_1h, 14) if df_1h is not None and len(df_1h) > 0 else None
+    zone = find_entry_zone(df_15m, sweep, displacement, atr14, df_1h=df_1h, atr14_1h=atr14_1h)
+    if not zone or not isinstance(zone, dict):
         return None
 
     atr_val = float(atr14.iloc[int(disp_idx)])
@@ -116,7 +126,8 @@ def build_signal(
 ) -> dict:
     """
     يبني الإشارة النهائية بعد تفعيل الدخول (retracement تحقق). يُرجع dict يحتوي دومًا
-    "rejected": True/False. عند True يوضح السبب (hard gate فاشل / EV سلبي / score ضعيف).
+    "rejected": True/False. عند True يوضح السبب (hard gate فاشل / EV سلبي / score ضعيف
+    / breadth متوسط يتطلب إشارة قوية).
     """
     sweep = sweep if isinstance(sweep, dict) else {}
     displacement = displacement if isinstance(displacement, dict) else {}
@@ -174,11 +185,15 @@ def build_signal(
     }
     score = compute_quality_score(components)
 
+    # بوابة جودة عند breadth متوسط (40-55%): تُقبَل فقط إشارات STRONG/PREMIUM.
+    # هذا هو التطبيق الفعلي لسياسة "بين 40 و55: يسمح فقط بأعلى جودة setups"
+    # الموصوفة في تعليق config.py -- كانت محسوبة كمتغير high_quality_only في
+    # main.py دون أي استخدام فعلي في أي قرار قبل هذا التعديل.
     breadth_pct = breadth.get("breadth_pct", 0.0)
     medium_breadth = Config.BREADTH_WEAK_MIN <= breadth_pct < Config.BREADTH_STRONG_MIN
     if medium_breadth and score["rating"] not in ("STRONG", "PREMIUM"):
         return {"rejected": True, "reason": "breadth_medium_requires_strong_setup", "score": score, "net_rr": net_rr}
-      
+
     if score["total"] < Config.SCORE_INVALID_MAX:
         return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr}
 
