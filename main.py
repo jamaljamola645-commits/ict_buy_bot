@@ -32,7 +32,7 @@ import os
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from dataclasses import dataclass, field
-from signal_log import log_signal_event, ensure_schema, log_setup_event
+from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot
 
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
@@ -96,6 +96,7 @@ log = logging.getLogger("ICT-Buy-Bot")
 # (لا حاجة لتعديل config.py لتشغيل الإصلاحات أدناه).
 # ----------------------------------------------------------------------
 BREADTH_CACHE_SECONDS = getattr(Config, "BREADTH_CACHE_SECONDS", 900)       # 15 دقيقة
+REGIME_LOG_INTERVAL_SECONDS = getattr(Config, "REGIME_LOG_INTERVAL_SECONDS", 300)
 CYCLE_SUMMARY_INTERVAL_CYCLES = getattr(Config, "CYCLE_SUMMARY_INTERVAL_CYCLES", 1)
 
 # ترجمة أسباب الإلغاء/الانتهاء/الرفض إلى نص عربي مفهوم لرسائل Telegram
@@ -134,6 +135,7 @@ class RuntimeCache:
     breadth_computed_at: float = 0.0
     df_4h_cache: dict = field(default_factory=dict)  # symbol -> (df, fetched_at)
     cycle_count: int = 0
+    last_regime_log_ts: float = 0.0
 
 
 def get_cached_4h(exchange, symbol: str, cache: RuntimeCache):
@@ -414,7 +416,12 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache) -> No
             log.warning(f"{symbol}: خطأ أثناء المسح ({e})")
             continue
 
-
+def _log_regime_if_due(regime: dict, breadth: dict, cache: RuntimeCache) -> None:
+    now = time.time()
+    if now - cache.last_regime_log_ts >= REGIME_LOG_INTERVAL_SECONDS:
+        log_regime_snapshot(regime, breadth)
+        cache.last_regime_log_ts = now
+      
 def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     df_15m_cache: dict = {}
     cache.cycle_count += 1
@@ -425,6 +432,9 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
 
     if regime["shock"]:
         log.info(f"SHOCK regime ({regime['shock_reasons']}) -> NO NEW LONGS هذه الدورة.")
+        placeholder_breadth = {"breadth_pct": 0.0, "status": "UNKNOWN"}
+        _log_regime_if_due(regime, placeholder_breadth, cache)
+        update_pending_setups(exchange, state, notifier, regime, placeholder_breadth, df_15m_cache, cache)
         update_pending_setups(exchange, state, notifier, regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, df_15m_cache, cache)
         notifier.update_state(regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, 0, 0)
         return
@@ -438,7 +448,8 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
 
     breadth = get_or_refresh_breadth(exchange, universe, cache)
     log.info(f"Market Breadth: {breadth['breadth_pct']:.1f}% ({breadth['status']})")
-
+    _log_regime_if_due(regime, breadth, cache)
+  
     # 2) تحديث الـpending setups أولًا
     update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
 
