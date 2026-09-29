@@ -136,6 +136,7 @@ class RuntimeCache:
     df_4h_cache: dict = field(default_factory=dict)  # symbol -> (df, fetched_at)
     cycle_count: int = 0
     last_regime_log_ts: float = 0.0
+    prior_breadth_pct: float | None = None  # جديد: آخر breadth_pct استُخدم فعليًا، لتفعيل شرط تدهور الـbreadth ضمن compute_btc_regime
 
 
 def get_cached_4h(exchange, symbol: str, cache: RuntimeCache):
@@ -426,30 +427,37 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     df_15m_cache: dict = {}
     cache.cycle_count += 1
 
-    # 0) BTC Regime
-    btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
-    regime = compute_btc_regime(btc_1h)
-
-    if regime["shock"]:
-        log.info(f"SHOCK regime ({regime['shock_reasons']}) -> NO NEW LONGS هذه الدورة.")
-        placeholder_breadth = {"breadth_pct": 0.0, "status": "UNKNOWN"}
-        _log_regime_if_due(regime, placeholder_breadth, cache)
-        update_pending_setups(exchange, state, notifier, regime, placeholder_breadth, df_15m_cache, cache)
-        update_pending_setups(exchange, state, notifier, regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, df_15m_cache, cache)
-        notifier.update_state(regime, {"breadth_pct": 0.0, "status": "UNKNOWN"}, 0, 0)
-        return
-    if not regime["trend_ok"] or not regime["vol_regime_ok"]:
-        log.info("BTC regime غير مقبول -> تخطي البحث عن setups جديدة هذه الدورة.")
-
-    # 1) Universe + Market Breadth
+    # 0) Universe + Market Breadth -- يُحسبان الآن قبل BTC Regime (بدل بعده) لأن
+    #    compute_btc_regime يحتاج breadth الحالي وbreadth الدورة السابقة لتفعيل
+    #    شرط "تدهور الـbreadth" ضمن حالات الصدمة (كان معطَّلاً فعليًا من قبل لأن
+    #    الاستدعاء لم يكن يمرر أي منهما). get_or_refresh_breadth مكلفة فعليًا
+    #    فقط عند انتهاء صلاحية الكاش (~كل 15 دقيقة)، وليس كل دورة 60 ثانية --
+    #    فتكلفة إعادة الترتيب هذه ضئيلة عمليًا.
     universe = exchange.get_usdt_spot_universe()
     log.info(f"عدد الأصول ضمن العالم (universe): {len(universe)}")
     log.info(f"Universe ({len(universe)}): {sorted(universe)}")
 
     breadth = get_or_refresh_breadth(exchange, universe, cache)
     log.info(f"Market Breadth: {breadth['breadth_pct']:.1f}% ({breadth['status']})")
+
+    # 1) BTC Regime
+    btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
+    regime = compute_btc_regime(btc_1h, breadth_pct=breadth["breadth_pct"], prior_breadth_pct=cache.prior_breadth_pct)
+    cache.prior_breadth_pct = breadth["breadth_pct"]  # يُحدَّث بعد الاستخدام مباشرة -- يصبح "breadth الدورة السابقة" للمرة القادمة
+
     _log_regime_if_due(regime, breadth, cache)
-  
+
+    if regime["shock"]:
+        log.info(f"SHOCK regime ({regime['shock_reasons']}) -> NO NEW LONGS هذه الدورة.")
+        # تصحيح: كانت هذه السطر مكررة (نداءان متتاليان لنفس الدالة بنفس
+        # الوسائط تقريبًا) -- إزالة التكرار + استخدام breadth الحقيقي المحسوب
+        # أعلاه بدل placeholder ثابت {"breadth_pct": 0.0, "status": "UNKNOWN"}
+        update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
+        notifier.update_state(regime, breadth, 0, 0)
+        return
+    if not regime["trend_ok"] or not regime["vol_regime_ok"]:
+        log.info("BTC regime غير مقبول -> تخطي البحث عن setups جديدة هذه الدورة.")
+
     # 2) تحديث الـpending setups أولًا
     update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
 
@@ -458,7 +466,6 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
         if breadth["breadth_pct"] < Config.BREADTH_WEAK_MIN:
             log.info("Market breadth ضعيف جدًا -> لا صفقات جديدة هذه الدورة.")
         else:
-            high_quality_only = breadth["breadth_pct"] < Config.BREADTH_STRONG_MIN
             scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache)
 
     # تحديث الحالة المخزنة للرد على الأوامر
