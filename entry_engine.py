@@ -38,8 +38,9 @@ from risk_engine import compute_stop_loss
 def create_pending_setup(symbol: str, sweep: dict, displacement: dict, zone: dict, atr_val: float, now_ts: float) -> PendingSetup:
     """
     zone: القاموس الموحَّد الناتج عن entry_zones.find_entry_zone() --
-    {"type": "FVG"|"OB"|"OTE", "zone_low":..., "zone_high":..., "fresh": True, ...}
-    ملاحظة: تم إضافة Breaker Block (BREAKER) اختيارياً في المستقبل، لكنه غير مُفعَّل حالياً.
+    {"type": "FVG"|"OB"|"BREAKER"|"OTE", "zone_low":..., "zone_high":..., "fresh": True, ...}
+    ملاحظة: Breaker Block (BREAKER) مُفعَّل حاليًا ضمن سلسلة الأولوية
+    FVG -> OB -> BREAKER -> OTE في entry_zones.py.
     """
     zone_low = zone["zone_low"]
     zone_high = zone["zone_high"]
