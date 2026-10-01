@@ -66,8 +66,7 @@ def scan_symbol_for_new_setup(df_15m, df_1h=None) -> dict | None:
     if disp_idx is None or not isinstance(disp_idx, (int, float)):
         return None
 
-    atr14_1h = atr(df_1h, 14) if df_1h is not None and len(df_1h) > 0 else None
-    zone = find_entry_zone(df_15m, sweep, displacement, atr14, df_1h=df_1h, atr14_1h=atr14_1h)
+    zone = find_entry_zone(df_15m, sweep, displacement, atr14)
     if not zone or not isinstance(zone, dict):
         return None
 
