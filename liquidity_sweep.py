@@ -13,7 +13,7 @@ from config import Config
 from indicators import find_significant_swing_lows
 
 
-def iter_liquidity_sweeps(df_15m, atr14)
+def iter_liquidity_sweeps(df_15m, atr14):
     """
     ملاحظة تصميمية مهمة: بعد حدوث sweep ناجح (كسر ثم استعادة)، قاع شمعة الـsweep
     نفسها غالبًا يصبح -بعد شمعتين- "Confirmed Swing Low" جديد بحكم التعريف (لا يوجد
