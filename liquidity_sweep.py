@@ -13,7 +13,7 @@ from config import Config
 from indicators import find_significant_swing_lows
 
 
-def find_liquidity_sweep(df_15m, atr14) -> dict | None:
+def iter_liquidity_sweeps(df_15m, atr14)
     """
     ملاحظة تصميمية مهمة: بعد حدوث sweep ناجح (كسر ثم استعادة)، قاع شمعة الـsweep
     نفسها غالبًا يصبح -بعد شمعتين- "Confirmed Swing Low" جديد بحكم التعريف (لا يوجد
@@ -22,7 +22,7 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
     واستعادته بشمعة لاحقة ضمن حدود الـATR المسموحة.
     """
     if df_15m is None or df_15m.empty or atr14 is None or len(atr14) == 0:
-        return None
+        return
 
     n = len(df_15m)
     swing_lows = find_significant_swing_lows(
@@ -34,7 +34,7 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
         min_prominence_atr=Config.SWEEP_MIN_PROMINENCE_ATR,
     )
     if not swing_lows:
-        return None
+        return
 
     # الحد الأقصى لعدد الشموع المسموح بها لتحقيق الـ Reclaim بعد الـ Sweep
     max_reclaim_candles = getattr(Config, "SWEEP_MAX_RECLAIM_CANDLES", 3)
@@ -50,8 +50,11 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
         max_i = min(n - 1, swing_idx + Config.SWEEP_MAX_PIVOT_AGE_CANDLES)
         if max_i < search_start:
             continue
-
+            
+        found_for_this_swing = False
         for i in range(search_start, max_i + 1):
+            if found_for_this_swing:
+                break
             atr_val = float(atr14.iloc[i]) if atr14.iloc[i] == atr14.iloc[i] else None
             if not atr_val or atr_val <= 0:
                 continue
@@ -78,7 +81,7 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
                         penetration_atr = penetration / atr_val
 
                         if Config.SWEEP_MIN_ATR <= penetration_atr <= Config.SWEEP_MAX_ATR:
-                            return {
+                            yield {
                                 "swing_idx": int(swing_idx),
                                 "swing_low": swing_low_price,
                                 "sweep_idx": int(i),
@@ -86,7 +89,11 @@ def find_liquidity_sweep(df_15m, atr14) -> dict | None:
                                 "sweep_low": sweep_window_low,
                                 "penetration_atr": penetration_atr,
                             }
+                            found_for_this_swing = True
+                            break
                         # إذا تحققت الاستعادة ولكن الاختراق كان أعمق/أقل من الشروط، نوقف البحث لهذه الشمعة
                         continue
 
-    return None
+def find_liquidity_sweep(df_15m, atr14) -> dict | None:
+    return next(iter_liquidity_sweeps(df_15m, atr14), None)
+    
