@@ -57,15 +57,14 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
     rsi_value = float(rsi14.iloc[-1]) if not pd.isna(rsi14.iloc[-1]) else None
     rsi_ok = bool(rsi_value is not None and rsi_value > Config.BTC_RSI_MIN)
 
-    trend_ok = bool(price_above_slow and fast_above_slow and fast_slope_up and rsi_ok)
+    confirmed_downtrend = (not price_above_slow) and (not fast_above_slow)
+    trend_ok = bool((not confirmed_downtrend) and rsi_ok)
+    trend_strength = (int(price_above_slow) + int(fast_above_slow)
+                      + int(fast_slope_up) + int(rsi_ok)) / 4.0
 
     trend_fail_reasons = []
-    if not price_above_slow:
-        trend_fail_reasons.append("close_below_ema200")
-    if not fast_above_slow:
-        trend_fail_reasons.append("ema50_below_ema200")
-    if not fast_slope_up:
-        trend_fail_reasons.append("ema50_slope_down")
+    if confirmed_downtrend:
+        trend_fail_reasons.append("confirmed_downtrend(close<ema200 & ema50<ema200)")
     if not rsi_ok:
         trend_fail_reasons.append(
             f"rsi_below_min({rsi_value:.2f}<={Config.BTC_RSI_MIN})" if rsi_value is not None else "rsi_nan"
@@ -139,4 +138,5 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
         "shock_reasons": shock_reasons,
         "rsi": rsi_value,
         "close": float(close.iloc[-1]),
+        "trend_strength": trend_strength,
     }
