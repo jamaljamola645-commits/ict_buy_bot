@@ -108,6 +108,14 @@ def _detect_micro_mss(df_15m, idx: int) -> dict:
     return {"confirmed": confirmed, "micro_high": micro_high}
 
 
+def _detect_zone_reclaim(df_15m, idx: int, setup) -> dict:
+    if not Config.ZONE_RECLAIM_CONFIRM_ENABLED:
+        return {"confirmed": False}
+    low = float(df_15m["low"].iloc[idx])
+    close = float(df_15m["close"].iloc[idx])
+    confirmed = (low <= setup.entry_price) and (close > setup.zone_high)
+    return {"confirmed": confirmed, "close": close, "zone_high": setup.zone_high}
+  
 def _detect_cvd_confirmation(delta_info: dict | None) -> dict:
     """
     delta_info: ناتج exchange_client.fetch_last_candle_delta()، أو None إن
@@ -186,12 +194,15 @@ def evaluate_pending_setup(
         rejection = _detect_rejection_wick(df_15m, last_idx)
         mss = _detect_micro_mss(df_15m, last_idx)
         cvd = _detect_cvd_confirmation(delta_info)
-        price_confirmed = rejection["confirmed"] or mss["confirmed"] or cvd["confirmed"]
+        reclaim = _detect_zone_reclaim(df_15m, last_idx, setup)
+        price_confirmed = (rejection["confirmed"] or mss["confirmed"] or reclaim["confirmed"] or cvd["confirmed"])
 
         if rejection["confirmed"]:
             method = "rejection_wick"
         elif mss["confirmed"]:
             method = "micro_mss"
+        elif reclaim["confirmed"]:          # بعد فرع micro_mss مباشرة
+            method = "zone_reclaim"
         elif cvd["confirmed"]:
             method = "cvd"
         else:
@@ -201,6 +212,7 @@ def evaluate_pending_setup(
             "method": method,
             "rejection_wick": rejection,
             "micro_mss": mss,
+            "zone_reclaim": reclaim,
             "cvd": cvd,
             **_secondary_momentum_snapshot(rsi14, ema_fast_series, ema_slow_series),
         }
@@ -227,3 +239,21 @@ def evaluate_pending_setup(
         return {"action": "EXPIRE", "reason": "no_retracement_before_expiry", "confirmation": None}
 
     return {"action": "WAIT", "reason": "waiting_retracement", "confirmation": None}
+
+def evaluate_with_catchup(setup, df_15m, **kw) -> dict:
+    import pandas as pd
+    last_ts = setup.last_evaluated_candle_ts
+    if last_ts is None:
+        return evaluate_pending_setup(setup, df_15m, **kw)
+    try:
+        newer = df_15m.index[df_15m.index > pd.Timestamp(last_ts)]
+    except Exception:
+        return evaluate_pending_setup(setup, df_15m, **kw)
+    if len(newer) <= 1:
+        return evaluate_pending_setup(setup, df_15m, **kw)
+    result = None
+    for ts in newer[:-1]:
+        result = evaluate_pending_setup(setup, df_15m.loc[:ts])
+        if result["action"] != "WAIT":
+            return result
+    return evaluate_pending_setup(setup, df_15m, **kw)
