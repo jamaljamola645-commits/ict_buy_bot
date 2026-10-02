@@ -99,6 +99,7 @@ class Config:
     SWEEP_RECLAIM_BUFFER_ATR = 0.05           # ✅ هامش الإغلاق فوق القاع
     SWEEP_MAX_PIVOT_AGE_CANDLES = 30           
     SWEEP_MIN_PROMINENCE_ATR = 0.3   # جديد: أقل بروز مطلوب للقاع عن أقرب قمة محلية
+    OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
     # ------------------------------------------------------------------
     # 5) Displacement
     # ------------------------------------------------------------------
@@ -167,6 +168,7 @@ class Config:
     #    المستخدمة في الـdisplacement) -- يلتقط بداية الانعكاس داخل منطقة
     #    الـFVG نفسها دون انتظار تراكم بيانات مؤشر.
     MICRO_MSS_LOOKBACK = 4
+    ZONE_RECLAIM_CONFIRM_ENABLED = True
     #
     # 3) CVD / Delta الفوري: انعكاس ضغط الشراء الحقيقي على نفس الشمعة التي
     #    لمست منطقة الدخول، عبر Taker Buy/Sell Volume (من raw klines لـBinance
