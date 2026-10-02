@@ -15,7 +15,7 @@ def compute_stop_loss(sweep_low: float, atr_val: float) -> float:
     return sweep_low - Config.SL_BUFFER_ATR_MULT * atr_val
 
 
-def find_opposing_liquidity(df_htf, entry_price: float, atr_htf, lookback: int | None = None) -> float | None:
+def find_opposing_liquidity(df_htf, entry_price: float, atr_htf, lookback: int | None = None, min_price: float | None = None) -> float | None:
     """
     أقرب Swing High **ذو دلالة بنيوية حقيقية** (بروز كافٍ عن أقرب قاع محلي،
     بمعيار ATR) فوق entry_price على فريم أعلى (مثلاً 4H) كهدف TP2 -- بدل
@@ -30,9 +30,11 @@ def find_opposing_liquidity(df_htf, entry_price: float, atr_htf, lookback: int |
         lookback=lookback,
         min_prominence_atr=Config.OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR,
     )
+    floor = max(entry_price, min_price) if min_price is not None else entry_price
     candidates = [
-        float(df_htf["high"].iloc[i]) for i in idxs if float(df_htf["high"].iloc[i]) > entry_price
+        float(df_htf["high"].iloc[i]) for i in idxs if float(df_htf["high"].iloc[i]) >= floor
     ]
+    
     if not candidates:
         return None
     return min(candidates)
