@@ -84,7 +84,7 @@ from market_breadth import compute_market_breadth
 from asset_quality import check_asset_quality
 from htf_bias import check_htf_bias
 from signal_engine import scan_symbol_for_new_setup, build_signal
-from entry_engine import create_pending_setup, evaluate_pending_setup
+from entry_engine import create_pending_setup, evaluate_pending_setup, evaluate_with_catchup
 
 logging.basicConfig(
     level=logging.INFO,
@@ -179,6 +179,7 @@ def get_or_refresh_breadth(exchange, universe: list[str], cache: RuntimeCache) -
     )
     return breadth
 
+_reported_errors: set = set()
 
 def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache: RuntimeCache) -> None:
     """يمرّ على كل الـpending setups الحالية ويقرر: TRIGGER / CANCEL / EXPIRE / WAIT."""
@@ -198,10 +199,22 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
             if setup.retracement_touched or about_to_touch:
                 delta_info = exchange.fetch_last_candle_delta(symbol, "15m")
 
-            result = evaluate_pending_setup(setup, df_15m, rsi14, ema_fast, ema_slow, delta_info)
+            result = evaluate_with_catchup(
+                setup, df_15m, rsi14=rsi14, ema_fast_series=ema_fast,
+                ema_slow_series=ema_slow, delta_info=delta_info,
+            )
 
             if result["action"] == "WAIT":
                 state.update_pending_setup(setup)
+                if setup.retracement_touched:
+                    _c = result.get("confirmation") or {}
+                    log.info(
+                        f"{symbol}: لمس المنطقة لكن لا تأكيد بعد | "
+                        f"wick={(_c.get('rejection_wick') or {}).get('lower_wick_ratio')} "
+                        f"close_pos={(_c.get('rejection_wick') or {}).get('close_position')} "
+                        f"micro_high={(_c.get('micro_mss') or {}).get('micro_high')} "
+                        f"close={float(df_15m['close'].iloc[-1])} zone_high={setup.zone_high}"
+                    )
                 continue
               
             if result["action"] == "SECONDARY_WATCH_ENTER":
@@ -329,6 +342,14 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
             raise
         except Exception as e:
             log.exception(f"{symbol}: خطأ أثناء تحديث الـpending setup: {e}")
+            try:
+                _key = f"{symbol}:{type(e).__name__}:{str(e)[:60]}"
+                if _key not in _reported_errors:
+                    _reported_errors.add(_key)
+                    notifier.send_text(notifier.state_chat_id,
+                        f"⚠️ خطأ برمجي أثناء معالجة {symbol}\n{type(e).__name__}: {e}")
+            except Exception:
+                pass
 
 
 def _candle_snapshot(df_15m, idx) -> dict | None:
