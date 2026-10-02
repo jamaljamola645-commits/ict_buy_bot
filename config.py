@@ -233,3 +233,4 @@ class Config:
     SECONDARY_WATCH_EXPIRY_CANDLES = 48   # initial hypothesis -- نافذة إضافية (~12 ساعة على 15m) بعد انتهاء SETUP_EXPIRY_CANDLES قبل الحذف النهائي
     # عملات مستقرة/مربوطة بعملات ورقية: تُستبعد من universe (تُشوّه الـBreadth ولا معنى لتحليل Sweep عليها)
     EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "TUSD", "USDP", "DAI", "USDE", "USD1", "RLUSD", "EUR", "AEUR"}
+    OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
