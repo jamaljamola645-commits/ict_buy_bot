@@ -157,8 +157,8 @@ def evaluate_pending_setup(
     last_low = float(df_15m["low"].iloc[-1])
     last_idx = len(df_15m) - 1
 
-    current_candle_ts = df_15m.index[-1]
-    if setup.last_evaluated_candle_ts is None or current_candle_ts != setup.last_evaluated_candle_ts:
+    current_candle_ts = str(df_15m.index[-1])   # نص، آمن للحفظ في JSON
+    if setup.last_evaluated_candle_ts is None or current_candle_ts != str(setup.last_evaluated_candle_ts):
         setup.candles_waited += 1
         setup.last_evaluated_candle_ts = current_candle_ts
 
