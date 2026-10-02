@@ -40,25 +40,25 @@ def score_market_regime(regime: dict, breadth: dict) -> float:
     """يدمج جودة نظام BTC (trend/vol percentile) مع Market Breadth في مكوّن واحد (20 نقطة)."""
     if regime.get("shock") or not regime.get("trend_ok"):
         return 0.0
+    trend_strength = regime.get("trend_strength", 1.0)
     vol_pctl = regime.get("vol_percentile")
     vol_score = _bell_score(vol_pctl, Config.VOL_PCTL_LOW, Config.VOL_PCTL_HIGH, margin=20) \
         if vol_pctl is not None else 0.5
     breadth_pct = breadth.get("breadth_pct", 0.0)
     breadth_score = _linear_score(breadth_pct, Config.BREADTH_WEAK_MIN, Config.BREADTH_STRONG_MIN + 15)
-    return _clip01(0.5 * vol_score + 0.5 * breadth_score)
-
+    return _clip01(0.35 * vol_score + 0.35 * breadth_score + 0.30 * trend_strength)
 
 def score_htf_trend(htf: dict) -> float:
     if not htf.get("trend_ok"):
         return 0.0
-    if htf.get("rsi_in_sweet_range"):
-        return 1.0
+    slope_factor = 1.0 if htf.get("slope_up", True) else 0.8
     rsi_val = htf.get("rsi_value")
     if rsi_val is None:
-        return 0.6
-    # خارج النطاق المثالي لكن الاتجاه سليم -> نصف نقطة تقريبًا مع تناقص كلما ابتعدنا
-    dist = min(abs(rsi_val - Config.HTF_RSI_MIN), abs(rsi_val - Config.HTF_RSI_MAX))
-    return _clip01(0.6 - dist / 50.0)
+        return 0.6 * slope_factor
+    if rsi_val >= Config.HTF_RSI_MIN:
+        return 1.0 * slope_factor      # RSI المرتفع في اتجاه صاعد قوة، لا عقوبة
+    dist = Config.HTF_RSI_MIN - rsi_val
+    return _clip01(0.6 - dist / 50.0) * slope_factor
 
 
 def score_liquidity_sweep(sweep: dict) -> float:
