@@ -90,21 +90,21 @@ class Config:
     # ------------------------------------------------------------------
     # 4) Liquidity Sweep (15M)
     # ------------------------------------------------------------------
-    SWEEP_SWING_LOOKBACK = 20         # 20-30 شمعة للبحث عن Swing Low
+    SWEEP_SWING_LOOKBACK = 40       
     SWEEP_SWING_LEFT = 3
     SWEEP_SWING_RIGHT = 3
-    SWEEP_MIN_ATR = 0.25
+    SWEEP_MIN_ATR = 0.10
     SWEEP_MAX_ATR = 1.0               # حد بنيوي أولي (يُضبط بالـbacktest)
-    SWEEP_RECENCY_CANDLES = 6   # لا نقبل sweep قديم أكثر من هذا العدد من الشموع 
+    SWEEP_RECENCY_CANDLES = 8   # لا نقبل sweep قديم أكثر من هذا العدد من الشموع 
     SWEEP_RECLAIM_BUFFER_ATR = 0.05           # ✅ هامش الإغلاق فوق القاع
-    SWEEP_MAX_PIVOT_AGE_CANDLES = 6           # ✅ أقصى فجوة بين القاع والاختراق (ضبطتها من 8 إلى 6 لتتناسب مع RECENCY)
+    SWEEP_MAX_PIVOT_AGE_CANDLES = 30           
     SWEEP_MIN_PROMINENCE_ATR = 0.3   # جديد: أقل بروز مطلوب للقاع عن أقرب قمة محلية
     # ------------------------------------------------------------------
     # 5) Displacement
     # ------------------------------------------------------------------
-    DISPLACEMENT_MAX_CANDLES = 3      # 1-3 شموع بعد الـsweep
+    DISPLACEMENT_MAX_CANDLES = 5      
     DISPLACEMENT_MIN_BODY_ATR = 0.60
-    MINOR_SWING_LOOKBACK = 12         # نافذة محلية قصيرة (الساق النازلة قبل الـsweep مباشرة)
+    MINOR_SWING_LOOKBACK = 5         
 
     # ------------------------------------------------------------------
     # 6) Volume Confirmation (Adaptive RVOL)
@@ -178,7 +178,7 @@ class Config:
     # ------------------------------------------------------------------
     # 10) Stop Loss
     # ------------------------------------------------------------------
-    SL_BUFFER_ATR_MULT = 0.10
+    SL_BUFFER_ATR_MULT = 0.30
 
     # ------------------------------------------------------------------
     # 11) Profit Target / Net RR
@@ -187,6 +187,10 @@ class Config:
     TAKER_FEE_PCT = 0.10               # % لكل جهة (رسوم Binance الافتراضية بدون خصومات)
     ESTIMATED_SLIPPAGE_PCT = 0.05      # % تقديري إضافي بخلاف الـspread/impact المحسوبين فعليًا
     MIN_NET_RR = 1.8
+    OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
+    TP2_MIN_R = 2.0              # أقرب قمة بنيوية تعطي على الأقل 2R إجمالي
+    TP2_FALLBACK_R = 2.5         # إن لم توجد قمة مناسبة: الهدف = الدخول + 2.5R
+    BREADTH_MEDIUM_MIN_SCORE = 70   # عند Breadth متوسط يكفي Score >= 70 بدل 80
 
     # ------------------------------------------------------------------
     # 12) Expected Value (من سجل الأداء التاريخي/الـbacktest)
@@ -233,4 +237,3 @@ class Config:
     SECONDARY_WATCH_EXPIRY_CANDLES = 48   # initial hypothesis -- نافذة إضافية (~12 ساعة على 15m) بعد انتهاء SETUP_EXPIRY_CANDLES قبل الحذف النهائي
     # عملات مستقرة/مربوطة بعملات ورقية: تُستبعد من universe (تُشوّه الـBreadth ولا معنى لتحليل Sweep عليها)
     EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "TUSD", "USDP", "DAI", "USDE", "USD1", "RLUSD", "EUR", "AEUR"}
-    OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
