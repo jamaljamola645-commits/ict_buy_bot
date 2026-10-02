@@ -30,6 +30,7 @@ import logging
 import time
 import os
 import threading
+import pandas as pd
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from dataclasses import dataclass, field
 from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot
@@ -259,7 +260,15 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     rvol_series = adaptive_rvol(
                         df_15m_rvol, lookback_days=Config.RVOL_LOOKBACK_DAYS, bar_minutes=Config.BAR_MINUTES_15M
                     )
-                    last_rvol = rvol_series.iloc[-1] if len(rvol_series) else None
+                    _snap0 = getattr(setup, "detection_snapshot", None) or {}
+                    _disp_ts = (_snap0.get("displacement") or {}).get("displacement_ts")
+                    last_rvol = None
+                    if len(rvol_series):
+                        last_rvol = rvol_series.iloc[-1]   # احتياطي
+                        if _disp_ts:
+                            _ts = rvol_series.index.get_indexer([pd.Timestamp(_disp_ts)])[0]
+                            if _ts != -1:
+                                last_rvol = rvol_series.iloc[_ts]
                     if last_rvol is not None and last_rvol == last_rvol:  # فحص NaN بنفس أسلوب بقية الملفات
                         rvol_val = float(last_rvol)
                 except Exception as e:
@@ -279,10 +288,11 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 zone_full = snapshot.get("zone") or {
                     "type": setup.zone_type, "zone_low": setup.zone_low, "zone_high": setup.zone_high, "fresh": True,
                 }
-
+              
+                live_entry = float(df_15m["close"].iloc[-1])   # السعر القابل للتنفيذ الآن
                 signal = build_signal(
                     symbol=symbol,
-                    entry=setup.entry_price,
+                    entry=live_entry,
                     sl=setup.sl,
                     atr_val=setup.atr_at_detection,
                     df_4h_htf=df_4h,
@@ -346,7 +356,12 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache) -> No
             df_15m = exchange.fetch_ohlcv_df(symbol, "15m", limit=Config.SWEEP_SWING_LOOKBACK + 60)
             df_15m_cache[symbol] = df_15m
 
-            detection = scan_symbol_for_new_setup(df_15m)
+            detection = scan_symbol_for_new_setup(
+                df_15m,
+                skip_fn=lambda sw, _s=symbol: state.is_same_setup_recently_expired(
+                    _s, sw.get("swing_low"), sw.get("sweep_low")
+                ),
+            )
             if not detection or not isinstance(detection, dict):
                 continue
 
