@@ -22,8 +22,8 @@ def check_htf_bias(df_4h) -> dict:
     trend_ok = bool(
         close.iloc[-1] > ema_slow.iloc[-1]
         and ema_fast.iloc[-1] > ema_slow.iloc[-1]
-        and (ema_fast.iloc[-1] - ema_fast.iloc[-2]) > 0
     )
+    slope_up = bool((ema_fast.iloc[-1] - ema_fast.iloc[-2]) > 0)
 
     rsi_val = float(rsi14.iloc[-1]) if rsi14.iloc[-1] == rsi14.iloc[-1] else None
     rsi_in_sweet_range = (
@@ -35,4 +35,5 @@ def check_htf_bias(df_4h) -> dict:
         "trend_ok": trend_ok,
         "rsi_value": rsi_val,
         "rsi_in_sweet_range": rsi_in_sweet_range,  # Scoring only
+        "slope_up": slope_up,    # أضفه داخل القاموس الراجع
     }
