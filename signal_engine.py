@@ -15,7 +15,7 @@ signal_engine.py
 from __future__ import annotations
 from config import Config
 from indicators import atr
-from liquidity_sweep import find_liquidity_sweep
+from liquidity_sweep import iter_liquidity_sweeps
 from displacement import find_displacement
 from entry_zones import find_entry_zone
 from risk_engine import find_opposing_liquidity, compute_net_rr, compute_expected_value
@@ -32,53 +32,38 @@ from scoring import (
 )
 
 
-def scan_symbol_for_new_setup(df_15m, df_1h=None) -> dict | None:
-    """
-    يبحث عن setup جديد (sweep + displacement + منطقة دخول طازجة) بدون النظر
-    بعد إلى شروط السوق العامة/جودة الأصل (تلك تُفحص كـ hard gates بشكل منفصل).
-    منطقة الدخول تُختار بأولوية FVG -> Order Block -> Breaker Block -> OTE
-    (انظر entry_zones.py). df_1h اختياري: يُستخدم لبحث Order Block/Breaker
-    Block على فريم الساعة بدل 15 دقيقة (انظر entry_zones.py للتفاصيل)؛ تمريره
-    None يعيد السلوك القديم بالكامل على 15 دقيقة تلقائيًا.
-    """
+def scan_symbol_for_new_setup(df_15m, df_1h=None, skip_fn=None) -> dict | None:
     if df_15m is None or df_15m.empty:
         return None
-
     atr14 = atr(df_15m, 14)
     if atr14 is None or atr14.empty:
         return None
 
-    sweep = find_liquidity_sweep(df_15m, atr14)
-    if not sweep or not isinstance(sweep, dict):
-        return None
+    n = len(df_15m)
+    for sweep in iter_liquidity_sweeps(df_15m, atr14):
+        if skip_fn is not None and skip_fn(sweep):
+            continue
 
-    sweep_idx = sweep.get("sweep_idx")
-    if sweep_idx is None or not isinstance(sweep_idx, (int, float)):
-        return None
+        displacement = find_displacement(df_15m, sweep, atr14)
+        if not displacement or not isinstance(displacement, dict):
+            continue
 
-    # يُمرَّر sweep كاملًا (وليس sweep_idx فقط) -- displacement.py الحالي يحتاج
-    # القاموس كاملاً ليستخرج reclaim_idx (نافذة الاستعادة متعددة الشموع)
-    displacement = find_displacement(df_15m, sweep, atr14)
-    if not displacement or not isinstance(displacement, dict):
-        return None
+        disp_idx = displacement.get("displacement_idx")
+        if disp_idx is None or not isinstance(disp_idx, (int, float)):
+            continue
+        if int(disp_idx) >= n - 1:
+            continue   # انتظر إغلاق شمعة بعد الـDisplacement لتكتمل الـFVG
 
-    disp_idx = displacement.get("displacement_idx")
-    if disp_idx is None or not isinstance(disp_idx, (int, float)):
-        return None
+        zone = find_entry_zone(df_15m, sweep, displacement, atr14)
+        if not zone or not isinstance(zone, dict):
+            continue
 
-    zone = find_entry_zone(df_15m, sweep, displacement, atr14)
-    if not zone or not isinstance(zone, dict):
-        return None
-
-    atr_val = float(atr14.iloc[int(disp_idx)])
-
-    return {
-        "sweep": sweep,
-        "displacement": displacement,
-        "zone": zone,
-        "atr_val": atr_val,
-        "atr_series": atr14,
-    }
+        displacement["displacement_ts"] = str(df_15m.index[int(disp_idx)])
+        return {
+            "sweep": sweep, "displacement": displacement, "zone": zone,
+            "atr_val": float(atr14.iloc[int(disp_idx)]), "atr_series": atr14,
+        }
+    return None
 
 
 def check_hard_gates(
@@ -142,10 +127,14 @@ def build_signal(
         return {"rejected": True, "reason": "invalid_risk_non_positive"}
 
     atr_htf = atr(df_4h_htf, 14)
-    tp2 = find_opposing_liquidity(df_4h_htf, entry, atr_htf)
+    tp2 = find_opposing_liquidity(
+        df_4h_htf, entry, atr_htf, min_price=entry + Config.TP2_MIN_R * risk
+    )
+    tp2_source = "structure"
     if tp2 is None:
-        return {"rejected": True, "reason": "no_opposing_liquidity_target"}
-
+        tp2 = entry + Config.TP2_FALLBACK_R * risk
+        tp2_source = "r_multiple_fallback"
+      
     net_rr = compute_net_rr(
         entry=entry,
         sl=sl,
@@ -190,7 +179,7 @@ def build_signal(
     # main.py دون أي استخدام فعلي في أي قرار قبل هذا التعديل.
     breadth_pct = breadth.get("breadth_pct", 0.0)
     medium_breadth = Config.BREADTH_WEAK_MIN <= breadth_pct < Config.BREADTH_STRONG_MIN
-    if medium_breadth and score["rating"] not in ("STRONG", "PREMIUM"):
+    if medium_breadth and score["total"] < Config.BREADTH_MEDIUM_MIN_SCORE:
         return {"rejected": True, "reason": "breadth_medium_requires_strong_setup", "score": score, "net_rr": net_rr}
 
     if score["total"] < Config.SCORE_INVALID_MAX:
@@ -221,4 +210,5 @@ def build_signal(
         ),
         "breadth_pct": breadth.get("breadth_pct", 0.0),
         "hard_gates": hard,
+        "tp2_source": tp2_source,
     }
