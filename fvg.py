@@ -26,6 +26,14 @@ def find_fresh_fvg(df_15m, displacement_idx: int) -> dict | None:
 
     fvg_low = c1_high
     fvg_high = c3_low
+    if c1_high >= c3_low:
+    return None  # لا توجد فجوة صاعدة
+
+    # --- فحص الحد الأدنى لارتفاع الفجوة بنسبة مئوية ---
+    fvg_height_pct = ((fvg_high - fvg_low) / fvg_low) * 100
+    if fvg_height_pct < Config.FVG_MIN_HEIGHT_PCT:
+        return None  # استبعاد الفجوة لأن ارتفاعها أصغر من الحد المطلوب
+    
     fvg_mid = fvg_low + 0.5 * (fvg_high - fvg_low)  # Consequent Encroachment (CE)
 
     # فحص حالات التفاعل والاختبار بعد تكون الشمعة الثالثة
