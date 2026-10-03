@@ -133,7 +133,7 @@ class Config:
     OTE_FIB_DEEP = 0.79               # الحد الأدنى لمنطقة الـOTE (79% ارتداد)
     OB_MIN_BODY_ATR = 0.15   # initial hypothesis -- يحتاج معايرة عبر backtest
     OB_ISOLATION_WINDOW = 5   # initial hypothesis -- يحتاج معايرة عبر backtest
-    SETUP_EXPIRY_CANDLES = 7          # 6-8 شموع بدون retracement -> expired
+    SETUP_EXPIRY_CANDLES = 12         # 6-8 شموع بدون retracement -> expired
     CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
     CANCEL_ON_SWEEP_LOW_INVALIDATED = True
     FVG_MIN_HEIGHT_PCT = 0.83  # الحد الأدنى لارتفاع الفجوة كنسبة مئوية (مثلاً 0.83%)
