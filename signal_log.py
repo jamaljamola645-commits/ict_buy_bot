@@ -2,16 +2,7 @@
 signal_log.py
 =============
 تسجيل كل نتيجة build_signal() + كل حدث في دورة حياة الـSetup + لقطات دورية
-لحالة البوابة العامة (BTC Regime + Breadth) في قاعدة بيانات Postgres خارجية
-(Neon) -- مستقلة عن دورة حياة قرص Render.
-
-مبدأ أساسي: فشل التسجيل لا يجب أن يوقف البوت أو يمنع إرسال أي إشارة أبدًا --
-كل عملية هنا محاطة بـtry/except وتُسجَّل كـwarning فقط عند الفشل.
-
-تصحيح مهم: كل التسلسل إلى JSON يمر الآن عبر _safe_json() التي تُحوّل تلقائيًا
-أي قيمة غير قابلة للتسلسل المباشر (numpy.float64/int64، pandas.Timestamp،
-Decimal، إلخ) إلى نص بدل رمي استثناء يُبتلَع بصمت داخل try/except -- هذا بالضبط
-ما كان يمنع تسجيل setup_events دون أي رسالة خطأ واضحة.
+لحالة البوابة العامة (BTC Regime + Breadth) في قاعدة بيانات Postgres خارجية (Neon).
 """
 
 from __future__ import annotations
@@ -30,8 +21,6 @@ _DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 
 def _safe_json(obj):
-    """Json آمن لـpsycopg2: أي قيمة لا يعرفها json.dumps القياسي (numpy/Timestamp/
-    Decimal...) تُحوَّل تلقائيًا إلى str() بدل رمي TypeError صامت."""
     return Json(obj, dumps=lambda o: json.dumps(o, default=str))
 
 
@@ -71,6 +60,12 @@ CREATE TABLE IF NOT EXISTS setup_events (
     penetration_atr DOUBLE PRECISION,
     displacement_body_atr DOUBLE PRECISION,
     candles_waited INTEGER,
+    ob_candle_ts TEXT,
+    ob_idx INTEGER,
+    ob_open DOUBLE PRECISION,
+    ob_high DOUBLE PRECISION,
+    ob_low DOUBLE PRECISION,
+    ob_close DOUBLE PRECISION,
     raw_setup JSONB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_setup_events_symbol ON setup_events (symbol);
@@ -78,8 +73,16 @@ CREATE INDEX IF NOT EXISTS idx_setup_events_event_type ON setup_events (event_ty
 CREATE INDEX IF NOT EXISTS idx_setup_events_created_at ON setup_events (created_at);
 """
 
-# جديد: لقطة دورية لحالة البوابة العامة -- تُجيب على "كم % من الوقت كانت
-# scan_for_new_setups تعمل فعليًا؟" دون الحاجة لطلبات /regime يدوية متكررة.
+# ترقية الجداول القديمة تلقائياً دون إتلاف البيانات
+_SETUP_EVENTS_MIGRATION_SQL = """
+ALTER TABLE setup_events ADD COLUMN IF NOT EXISTS ob_candle_ts TEXT;
+ALTER TABLE setup_events ADD COLUMN IF NOT EXISTS ob_idx INTEGER;
+ALTER TABLE setup_events ADD COLUMN IF NOT EXISTS ob_open DOUBLE PRECISION;
+ALTER TABLE setup_events ADD COLUMN IF NOT EXISTS ob_high DOUBLE PRECISION;
+ALTER TABLE setup_events ADD COLUMN IF NOT EXISTS ob_low DOUBLE PRECISION;
+ALTER TABLE setup_events ADD COLUMN IF NOT EXISTS ob_close DOUBLE PRECISION;
+"""
+
 _REGIME_LOG_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS regime_log (
     id BIGSERIAL PRIMARY KEY,
@@ -111,13 +114,10 @@ def _get_connection():
 
 
 def ensure_schema() -> None:
-    """يُنشئ الجداول الثلاثة والفهارس إن لم تكن موجودة. آمن للاستدعاء عدة مرات.
-    ملاحظة: CREATE TABLE IF NOT EXISTS لا يُعدّل جدولًا موجودًا مسبقًا أبدًا --
-    أي تعديل لاحق على تعريف عمود يتطلب ALTER TABLE يدوي في Neon."""
     global _schema_ready
     if _schema_ready or not _DATABASE_URL:
         if not _DATABASE_URL:
-            log.warning("⚠️ DATABASE_URL غير مضبوط -- تسجيل الإشارات/الـsetups/الريجيم معطّل.")
+            log.warning("⚠️ DATABASE_URL غير مضبوط -- تسجيل الإشارات معطّل.")
         return
     try:
         conn = _get_connection()
@@ -125,12 +125,13 @@ def ensure_schema() -> None:
             with conn.cursor() as cur:
                 cur.execute(_SIGNAL_EVENTS_SCHEMA_SQL)
                 cur.execute(_SETUP_EVENTS_SCHEMA_SQL)
+                cur.execute(_SETUP_EVENTS_MIGRATION_SQL)  # تطبيق الترقية التلقائية للأعمدة الجديدة
                 cur.execute(_REGIME_LOG_SCHEMA_SQL)
         conn.close()
         _schema_ready = True
-        log.info("✅ signal_events + setup_events + regime_log: تم التحقق منها في Neon.")
+        log.info("✅ signal_events + setup_events + regime_log: تم التحقق منها وتحديث الأعمدة في Neon.")
     except Exception as e:
-        log.warning(f"⚠️ تعذّر تهيئة الجداول (سيُعاد المحاولة عند أول تسجيل): {e}")
+        log.warning(f"⚠️ تعذّر تهيئة الجداول: {e}")
 
 
 def log_signal_event(symbol: str, signal: dict) -> None:
@@ -177,8 +178,18 @@ def log_setup_event(symbol: str, event_type: str, setup, reason: str | None = No
         if extra:
             payload["extra"] = extra
 
-        penetration_atr = (extra or {}).get("penetration_atr")
-        displacement_body_atr = (extra or {}).get("displacement_body_atr")
+        extra_dict = extra or {}
+        penetration_atr = extra_dict.get("penetration_atr")
+        displacement_body_atr = extra_dict.get("displacement_body_atr")
+
+        # استخراج تفاصيل شمعة الـ OB إن وجدت
+        ob_candle = extra_dict.get("zone_origin_candle") or extra_dict.get("ob_candle") or {}
+        ob_candle_ts = ob_candle.get("timestamp")
+        ob_idx = ob_candle.get("idx")
+        ob_open = ob_candle.get("open")
+        ob_high = ob_candle.get("high")
+        ob_low = ob_candle.get("low")
+        ob_close = ob_candle.get("close")
 
         conn = _get_connection()
         with conn:
@@ -188,13 +199,17 @@ def log_setup_event(symbol: str, event_type: str, setup, reason: str | None = No
                     INSERT INTO setup_events
                         (symbol, event_type, reason, zone_type, zone_low, zone_high,
                          entry_price, sl, swing_low, sweep_low, penetration_atr,
-                         displacement_body_atr, candles_waited, raw_setup)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                         displacement_body_atr, candles_waited,
+                         ob_candle_ts, ob_idx, ob_open, ob_high, ob_low, ob_close,
+                         raw_setup)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         symbol, event_type, reason, setup.zone_type, setup.zone_low, setup.zone_high,
                         setup.entry_price, setup.sl, setup.swing_low, setup.sweep_low,
-                        penetration_atr, displacement_body_atr, setup.candles_waited, _safe_json(payload),
+                        penetration_atr, displacement_body_atr, setup.candles_waited,
+                        ob_candle_ts, ob_idx, ob_open, ob_high, ob_low, ob_close,
+                        _safe_json(payload),
                     ),
                 )
         conn.close()
@@ -203,12 +218,11 @@ def log_setup_event(symbol: str, event_type: str, setup, reason: str | None = No
 
 
 def log_regime_snapshot(regime: dict, breadth: dict | None) -> None:
-    """لقطة واحدة لحالة البوابة العامة. main.py يتحكم بمعدّل الاستدعاء."""
     if not _DATABASE_URL:
         return
     ensure_schema()
 
-    from config import Config  # استيراد محلي لتفادي اعتمادية دائرية محتملة
+    from config import Config
 
     trend_ok = bool(regime.get("trend_ok"))
     vol_regime_ok = bool(regime.get("vol_regime_ok"))
