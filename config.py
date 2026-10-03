@@ -136,6 +136,9 @@ class Config:
     CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
     CANCEL_ON_SWEEP_LOW_INVALIDATED = True
     FVG_MIN_HEIGHT_PCT = 0.83  # الحد الأدنى لارتفاع الفجوة كنسبة مئوية (مثلاً 0.83%)
+    # === الشروط الجديدة لتصفية الفجوات وضمان قوة التفعيل ===
+    FVG_MAX_PENETRATION_RATIO = 0.80      # إلغاء الفجوة فوراً إذا تم اختراق أكثر من 80% من عمقها (بالذيل أو الجسم)
+    TRIGGER_REQUIRE_CLOSE_ABOVE_MID = True # اشتراط إغلاق شمعة الدخول فوق منتصف الفجوة (fvg_mid)
     
     BREAKER_LOOKBACK = 8          # initial hypothesis -- نافذة البحث للخلف من swing_idx
     BREAKER_MIN_BODY_ATR = 0.15   # نفس فلسفة OB_MIN_BODY_ATR
