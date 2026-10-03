@@ -93,12 +93,12 @@ class Config:
     SWEEP_SWING_LOOKBACK = 40       
     SWEEP_SWING_LEFT = 3
     SWEEP_SWING_RIGHT = 3
-    SWEEP_MIN_ATR = 0.10
+    SWEEP_MIN_ATR = 0.20
     SWEEP_MAX_ATR = 1.0               # حد بنيوي أولي (يُضبط بالـbacktest)
     SWEEP_RECENCY_CANDLES = 8   # لا نقبل sweep قديم أكثر من هذا العدد من الشموع 
     SWEEP_RECLAIM_BUFFER_ATR = 0.05           # ✅ هامش الإغلاق فوق القاع
     SWEEP_MAX_PIVOT_AGE_CANDLES = 30           
-    SWEEP_MIN_PROMINENCE_ATR = 0.3   # جديد: أقل بروز مطلوب للقاع عن أقرب قمة محلية
+    SWEEP_MIN_PROMINENCE_ATR = 0.35   # جديد: أقل بروز مطلوب للقاع عن أقرب قمة محلية
     OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
     # ------------------------------------------------------------------
     # 5) Displacement
@@ -131,7 +131,7 @@ class Config:
     OB_LOOKBACK = 5                   # أقصى عدد شموع للبحث للخلف عن آخر شمعة هابطة قبل الـdisplacement
     OTE_FIB_SHALLOW = 0.618           # الحد الأعلى لمنطقة الـOTE (61.8% ارتداد)
     OTE_FIB_DEEP = 0.79               # الحد الأدنى لمنطقة الـOTE (79% ارتداد)
-    OB_MIN_BODY_ATR = 0.15   # initial hypothesis -- يحتاج معايرة عبر backtest
+    OB_MIN_BODY_ATR = 0.25   # initial hypothesis -- يحتاج معايرة عبر backtest
     OB_ISOLATION_WINDOW = 5   # initial hypothesis -- يحتاج معايرة عبر backtest
     SETUP_EXPIRY_CANDLES = 12         # 6-8 شموع بدون retracement -> expired
     CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
