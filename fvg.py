@@ -8,9 +8,9 @@ FVG = [Candle1.High, Candle3.Low] حيث Candle2 = شمعة الـdisplacement.
 """
 
 from __future__ import annotations
+from config import Config      # في أعلى الملف، لا داخل الدالة
 
-
-def find_fresh_fvg(df_15m, displacement_idx: int) -> dict | None:
+def find_fresh_fvg(df_15m, displacement_idx: int, atr_val: float | None = None) -> dict | None:
     n = len(df_15m)
     c3_idx = displacement_idx + 1
     c1_idx = displacement_idx - 1
@@ -26,6 +26,10 @@ def find_fresh_fvg(df_15m, displacement_idx: int) -> dict | None:
 
     fvg_low = c1_high
     fvg_high = c3_low
+    if atr_val is not None and atr_val > 0:
+        if (fvg_high - fvg_low) < Config.FVG_MIN_HEIGHT_ATR * atr_val:
+            return None
+            
     if c1_high >= c3_low:
        return None  # لا توجد فجوة صاعدة
 
