@@ -107,13 +107,15 @@ def _detect_micro_mss(df_15m, idx: int) -> dict:
     confirmed = close > micro_high
     return {"confirmed": confirmed, "micro_high": micro_high}
 
-
+def _touch_level(setup) -> float:
+    return setup.zone_low + Config.ZONE_TOUCH_RATIO * (setup.zone_high - setup.zone_low)
+  
 def _detect_zone_reclaim(df_15m, idx: int, setup) -> dict:
     if not Config.ZONE_RECLAIM_CONFIRM_ENABLED:
         return {"confirmed": False}
     low = float(df_15m["low"].iloc[idx])
     close = float(df_15m["close"].iloc[idx])
-    confirmed = (low <= setup.entry_price) and (close > setup.zone_high)
+    confirmed = (low <= _touch_level(setup)) and (close > setup.zone_high)
     return {"confirmed": confirmed, "close": close, "zone_high": setup.zone_high}
   
 def _detect_cvd_confirmation(delta_info: dict | None) -> dict:
@@ -179,8 +181,13 @@ def evaluate_pending_setup(
     # 1) إبطال: إغلاق شمعة كامل تحت الحافة السفلى لمنطقة الدخول -- بلا تغيير،
     #    يعمل بنفس القوة أثناء المراقبة الثانوية أيضًا (حماية سعرية حقيقية،
     #    لا علاقة لها بالوقت المنقضي)
-    if Config.CANCEL_ON_FULL_CLOSE_BELOW_FVG and last_close < setup.zone_low:
+    if Config.CANCEL_ON_SL_WICK_BREACH and last_low < setup.sl:
+        return {"action": "CANCEL", "reason": "sl_breached_by_wick", "confirmation": None}
+
+    _cancel_buf = Config.CANCEL_ZONE_BUFFER_ATR * (setup.atr_at_detection or 0.0)
+    if Config.CANCEL_ON_FULL_CLOSE_BELOW_FVG and last_close < (setup.zone_low - _cancel_buf):
         return {"action": "CANCEL", "reason": "close_below_entry_zone", "confirmation": None}
+      
 
     # 2) إبطال: انكسار قاع الـsweep نفسه -- بلا تغيير
     if Config.CANCEL_ON_SWEEP_LOW_INVALIDATED and last_close < setup.sweep_low:
@@ -190,7 +197,7 @@ def evaluate_pending_setup(
     if not setup.retracement_touched and last_low <= setup.entry_price:
         setup.retracement_touched = True
 
-    if setup.retracement_touched:
+    if not setup.retracement_touched and last_low <= _touch_level(setup):
         rejection = _detect_rejection_wick(df_15m, last_idx)
         mss = _detect_micro_mss(df_15m, last_idx)
         cvd = _detect_cvd_confirmation(delta_info)
