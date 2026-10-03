@@ -27,7 +27,7 @@ def find_fresh_fvg(df_15m, displacement_idx: int) -> dict | None:
     fvg_low = c1_high
     fvg_high = c3_low
     if c1_high >= c3_low:
-    return None  # لا توجد فجوة صاعدة
+       return None  # لا توجد فجوة صاعدة
 
     # --- فحص الحد الأدنى لارتفاع الفجوة بنسبة مئوية ---
     fvg_height_pct = ((fvg_high - fvg_low) / fvg_low) * 100
