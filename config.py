@@ -143,7 +143,8 @@ class Config:
     # === الشروط الجديدة لتصفية الفجوات وضمان قوة التفعيل ===
     FVG_MAX_PENETRATION_RATIO = 0.80      # إلغاء الفجوة فوراً إذا تم اختراق أكثر من 80% من عمقها (بالذيل أو الجسم)
     TRIGGER_REQUIRE_CLOSE_ABOVE_MID = True # اشتراط إغلاق شمعة الدخول فوق منتصف الفجوة (fvg_mid)
-    
+    FVG_FRESHNESS_BASIS = "fully_filled"  # "touched" (الأكثر تحفظًا، القديم) | "ce_tested" | "fully_filled" (يسمح بأي لمس لم يُغلق تحت حافة الفجوة السفلية بالكامل)
+
     BREAKER_LOOKBACK = 8          # initial hypothesis -- نافذة البحث للخلف من swing_idx
     BREAKER_MIN_BODY_ATR = 0.15   # نفس فلسفة OB_MIN_BODY_ATR
     BREAKER_ISOLATION_WINDOW = 5  # نفس فلسفة OB_ISOLATION_WINDOW
