@@ -155,7 +155,7 @@ class TelegramNotifier:
         text += f"✅ Trend: {'OK' if trend_ok else 'FAIL'}"
         if reasons:
             text += f"\n   ❌ أسباب الفشل: {', '.join(reasons)}"
-        text += f"\n✅ Volatility: {'OK' if vol_ok else 'FAIL'}"
+        text += f"\n✅ Volatility: {('OK (منخفض)' if regime.get('vol_low') else 'OK') if vol_ok else 'FAIL'}"
         if not vol_ok and vol_reason != "OK":
             text += f"\n   ❌ السبب: {vol_reason} (pctl={vol_pct_str})"
         else:
