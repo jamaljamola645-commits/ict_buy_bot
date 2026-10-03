@@ -136,7 +136,7 @@ class Config:
     SETUP_EXPIRY_CANDLES = 12         # 6-8 شموع بدون retracement -> expired
     CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
     CANCEL_ON_SWEEP_LOW_INVALIDATED = True
-    ZONE_TOUCH_RATIO = 1.0           # 1.0 = أي لمس للمنطقة، 0.5 = الوصول للمنتصف (القديم)
+    ZONE_TOUCH_RATIO = 0.85           # 1.0 = أي لمس للمنطقة، 0.5 = الوصول للمنتصف (القديم)
     CANCEL_ZONE_BUFFER_ATR = 0.15    # هامش تسامح للإغلاق تحت الحد السفلي
     CANCEL_ON_SL_WICK_BREACH = True  # إلغاء إن لمس ذيل أي شمعة مستوى الستوب
     FVG_MIN_HEIGHT_PCT = 0.83  # الحد الأدنى لارتفاع الفجوة كنسبة مئوية (مثلاً 0.83%)
