@@ -46,6 +46,7 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
             "type": "OB",
             "zone_low": ob["zone_low"],
             "zone_high": ob["zone_high"],
+            "ob_low": ob["ob_low"],
             "fresh": True,
             "detail": ob,
         }
