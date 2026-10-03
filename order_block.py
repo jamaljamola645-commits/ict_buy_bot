@@ -98,5 +98,13 @@ def find_order_block(df_15m, sweep: dict, displacement_idx: int, atr14) -> dict 
             "fully_filled": fully_filled,
             "has_fvg_confluence": has_fvg_confluence,
             "ob_idx": i,
+            "zone_origin_candle": {
+                "idx": i,
+                "timestamp": str(df_15m.index[i]) if hasattr(df_15m.index, "is_all_dates") else str(df_15m["timestamp"].iloc[i] if "timestamp" in df_15m.columns else i),
+                "open": float(df_15m["open"].iloc[i]),
+                "high": float(df_15m["high"].iloc[i]),
+                "low": float(df_15m["low"].iloc[i]),
+                "close": float(df_15m["close"].iloc[i]),
+            },
         }
     return None
