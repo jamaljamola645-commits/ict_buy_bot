@@ -40,7 +40,7 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
         }
 
     # 2. Order Block (OB)
-    ob = find_order_block(df_15m, displacement["displacement_idx"], atr14)
+    ob = find_order_block(df_15m, sweep, displacement["displacement_idx"], atr14)
     if ob and ob.get("fresh"):
         return {
             "type": "OB",
