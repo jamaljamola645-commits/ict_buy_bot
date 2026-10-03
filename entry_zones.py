@@ -26,7 +26,10 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
     يضمن تمرير البيانات والتفاصيل البنيوية الجديدة بالكامل داخل القاموس detail.
     """
     # 1. Fair Value Gap (FVG)
-    fvg = find_fresh_fvg(df_15m, displacement["displacement_idx"])
+    fvg = find_fresh_fvg(
+        df_15m, displacement["displacement_idx"],
+        atr_val=float(atr14.iloc[int(displacement["displacement_idx"])]),
+    )
     if fvg and fvg.get("fresh"):
         return {
             "type": "FVG",
