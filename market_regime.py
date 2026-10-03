@@ -75,11 +75,12 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
     lookback_bars = Config.VOL_LOOKBACK_DAYS * 24
     vol_percentile = rolling_percentile(atr_pct_series, lookback_bars)
     vol_window_bars = min(lookback_bars, len(atr_pct_series))
-    vol_regime_ok = (
+    vol_low = bool(not pd.isna(vol_percentile) and vol_percentile < Config.VOL_PCTL_LOW)
+    vol_regime_ok = bool(
         not pd.isna(vol_percentile)
-        and Config.VOL_PCTL_LOW <= vol_percentile <= Config.VOL_PCTL_HIGH
+        and vol_percentile <= Config.VOL_PCTL_HIGH
+        and (not Config.VOL_LOW_IS_HARD_GATE or not vol_low)
     )
-
     vol_fail_reason = None
     if not vol_regime_ok:
         if pd.isna(vol_percentile):
@@ -139,4 +140,5 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
         "rsi": rsi_value,
         "close": float(close.iloc[-1]),
         "trend_strength": trend_strength,
+        "vol_low": vol_low,
     }
