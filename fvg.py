@@ -29,18 +29,16 @@ def find_fresh_fvg(df_15m, displacement_idx: int, atr_val: float | None = None) 
     if atr_val is not None and atr_val > 0:
         if (fvg_high - fvg_low) < Config.FVG_MIN_HEIGHT_ATR * atr_val:
             return None
-            
-    if c1_high >= c3_low:
-       return None  # لا توجد فجوة صاعدة
 
-    # --- فحص الحد الأدنى لارتفاع الفجوة بنسبة مئوية ---
+    # (حُذف هنا: فحص c1_high >= c3_low المكرر -- غير قابل للوصول أصلًا لأنه
+    # مطابق للفحص الأول أعلاه، كان كودًا ميتًا بلا أي أثر)
+
     fvg_height_pct = ((fvg_high - fvg_low) / fvg_low) * 100
     if fvg_height_pct < Config.FVG_MIN_HEIGHT_PCT:
-        return None  # استبعاد الفجوة لأن ارتفاعها أصغر من الحد المطلوب
-    
-    fvg_mid = fvg_low + 0.5 * (fvg_high - fvg_low)  # Consequent Encroachment (CE)
+        return None
 
-    # فحص حالات التفاعل والاختبار بعد تكون الشمعة الثالثة
+    fvg_mid = fvg_low + 0.5 * (fvg_high - fvg_low)
+
     touched = False
     ce_tested = False
     fully_filled = False
@@ -55,12 +53,19 @@ def find_fresh_fvg(df_15m, displacement_idx: int, atr_val: float | None = None) 
             fully_filled = True
             break
 
+    # تصحيح: "fresh" يعتمد الآن على FVG_FRESHNESS_BASIS بدل touched دائمًا --
+    # لمس واحد للفجوة (حتى عند لحظة اكتشافها، أي ارتداد فوري) لم يعد يُسقطها
+    # تلقائيًا؛ فقط الامتلاء الكامل (الافتراضي) يُعتبر استهلاكًا حقيقيًا للمنطقة.
+    freshness_map = {"touched": touched, "ce_tested": ce_tested, "fully_filled": fully_filled}
+    basis = getattr(Config, "FVG_FRESHNESS_BASIS", "fully_filled")
+    fresh = not freshness_map.get(basis, fully_filled)
+
     return {
         "fvg_low": fvg_low,
         "fvg_high": fvg_high,
         "fvg_mid": fvg_mid,
         "formed_idx": c3_idx,
-        "fresh": not touched,  # تعتبر طازجة إذا لم يمسسها السعر بعد (untouched)
+        "fresh": fresh,
         "touched": touched,
         "ce_tested": ce_tested,
         "fully_filled": fully_filled,
