@@ -71,20 +71,19 @@ def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
         touched = False
         fully_filled = False
         midpoint = zone_low + 0.5 * (zone_high - zone_low)
-        mid_tested = False
+        ce_tested = False
 
         for j in range(break_idx + 1, n):
             j_low = float(df_15m["low"].iloc[j])
             if j_low <= zone_high:
                 touched = True
             if j_low <= midpoint:
-                mid_tested = True
+                ce_tested = True
             if j_low <= zone_low:
                 fully_filled = True
                 break
 
-        freshness_map = {"touched": touched,"ce_tested": mid_tested,
-            "mid_tested": mid_tested, "fully_filled": fully_filled}
+        freshness_map = {"touched": touched,"ce_tested": mid_tested, "fully_filled": fully_filled}
         basis = getattr(Config, "FVG_FRESHNESS_BASIS", "fully_filled")
         fresh = not freshness_map.get(basis, fully_filled)
 
@@ -94,7 +93,7 @@ def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
             "breaker_low": breaker_low,
             "fresh": fresh,
             "touched": touched,
-            "mid_tested": mid_tested,
+            "ce_tested": ce_tested,
             "fully_filled": fully_filled,
             "breaker_idx": i,
             "break_idx": break_idx,
