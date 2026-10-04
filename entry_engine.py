@@ -194,10 +194,10 @@ def evaluate_pending_setup(
         return {"action": "CANCEL", "reason": "sweep_low_invalidated", "confirmation": None}
 
     # 3) هل لمس السعر منطقة الدخول؟ -- بلا تغيير
-    if not setup.retracement_touched and last_low <= setup.entry_price:
+    if not setup.retracement_touched and last_low <= _touch_level(setup):
         setup.retracement_touched = True
 
-    if not setup.retracement_touched and last_low <= _touch_level(setup):
+    if setup.retracement_touched:
         rejection = _detect_rejection_wick(df_15m, last_idx)
         mss = _detect_micro_mss(df_15m, last_idx)
         cvd = _detect_cvd_confirmation(delta_info)
