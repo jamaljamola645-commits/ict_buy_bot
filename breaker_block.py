@@ -6,18 +6,22 @@ breaker_block.py
 البحث عن آخر شمعة هابطة (Bearish OB) عند الـ Swing Low والتي فشلت ودعمت الهبوط السابق،
 ثم التأكد من اختراق السعر لأعلاها (zone_high) صعوداً بعد الـ Sweep/Reclaim لتأكيد
 تحولها من مقاومة إلى دعم (Polarity Flip).
+
+تعديلان جديدان بعد حادثة BCH:
+- شرط تلازم الفجوة (BREAKER_REQUIRE_FVG_CONFLUENCE): يُفحص عند break_idx (شمعة
+  الاختراق/Polarity Flip نفسها)، وليس displacement_idx -- المؤشران مستقلان
+  بنيويًا، فلا خطر تطابق حرفي مع فشل OB لنفس السبب. فحص هندسي بحت بلا فلاتر
+  حجم، عبر الدالة المشتركة has_bullish_imbalance في fvg.py.
+- fresh يعتمد الآن على Config.FVG_FRESHNESS_BASIS (نفس آلية fvg.py/order_block.py)
+  بدل touched دائمًا.
 """
 
 from __future__ import annotations
 from config import Config
+from fvg import has_bullish_imbalance
 
 
 def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
-    """
-    يبحث للخلف من swing_idx عن أقرب شمعة هابطة (c < o) ذات حجم وعزل مقبولين.
-    يشترط تأكيد البنية (Structural Validation): يجب أن يكون السعر قد اخترق 
-    أعلى الشمعة (zone_high) صعوداً بعد الـ Sweep/Reclaim لتتحول إلى Breaker صالح.
-    """
     swing_idx = sweep["swing_idx"]
     sweep_idx = sweep["sweep_idx"]
     reclaim_idx = sweep.get("reclaim_idx", sweep_idx)
@@ -27,7 +31,7 @@ def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
     for i in range(swing_idx, lookback_start - 1, -1):
         o = float(df_15m["open"].iloc[i])
         c = float(df_15m["close"].iloc[i])
-        if c >= o:  # ليست شمعة هابطة (نحتفظ بالشمعة الهابطة كتعريف كلاسيكي)
+        if c >= o:
             continue
 
         atr_val = float(atr14.iloc[i]) if atr14.iloc[i] == atr14.iloc[i] else None
@@ -36,21 +40,18 @@ def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
 
         body_atr_ratio = (o - c) / atr_val
         if body_atr_ratio < Config.BREAKER_MIN_BODY_ATR:
-            continue  # جسم ضئيل جداً
+            continue
 
-        # فحص العزل المحلي
         iso_start = max(0, i - Config.BREAKER_ISOLATION_WINDOW)
         if i > iso_start:
             prior_low = float(df_15m["low"].iloc[iso_start:i].min())
             if float(df_15m["low"].iloc[i]) > prior_low:
                 continue
 
-        zone_low = c   # الإغلاق للشمعة الهابطة
-        zone_high = o  # الافتتاح للشمعة الهابطة
+        zone_low = c
+        zone_high = o
         breaker_low = float(df_15m["low"].iloc[i])
 
-        # --- 1. التحقق البنيوي (Structural Validation / Polarity Flip) ---
-        # يجب أن ينكسر zone_high إلى الأعلى بإغلاق بعد شمعة الـ Reclaim
         broken_above = False
         break_idx = -1
         for k in range(reclaim_idx + 1, n):
@@ -60,9 +61,13 @@ def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
                 break
 
         if not broken_above:
-            continue  # المنطقة لم تُخترق صعوداً بعد، بالتالي لم تصبح Breaker فعالاً
+            continue
 
-        # --- 2. فحص حالات الاختبار والامتلاء (Mitigation / Freshness) بعد الاختراق ---
+        # جديد: شرط تلازم الفجوة، مُطبَّق على break_idx تحديدًا
+        if getattr(Config, "BREAKER_REQUIRE_FVG_CONFLUENCE", True):
+            if not has_bullish_imbalance(df_15m, break_idx):
+                continue  # جرّب شمعة breaker مرشحة أقدم بدل الاستسلام فورًا
+
         touched = False
         fully_filled = False
         midpoint = zone_low + 0.5 * (zone_high - zone_low)
@@ -78,11 +83,15 @@ def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
                 fully_filled = True
                 break
 
+        freshness_map = {"touched": touched, "mid_tested": mid_tested, "fully_filled": fully_filled}
+        basis = getattr(Config, "FVG_FRESHNESS_BASIS", "fully_filled")
+        fresh = not freshness_map.get(basis, fully_filled)
+
         return {
             "zone_low": zone_low,
             "zone_high": zone_high,
             "breaker_low": breaker_low,
-            "fresh": not touched,  # المنطقة العذراء هي التي لم يمسسها السعر بعد الاختراق
+            "fresh": fresh,
             "touched": touched,
             "mid_tested": mid_tested,
             "fully_filled": fully_filled,
