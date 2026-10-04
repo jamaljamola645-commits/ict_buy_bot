@@ -30,7 +30,7 @@ def find_ote_zone(df_15m, sweep: dict, displacement: dict) -> dict | None:
 
     n = len(df_15m)
     touched = False
-    mid_tested = False
+    ce_tested = False
     fully_filled = False
 
     for j in range(disp_idx + 1, n):
@@ -38,7 +38,7 @@ def find_ote_zone(df_15m, sweep: dict, displacement: dict) -> dict | None:
         if j_low <= zone_high:
             touched = True
         if j_low <= ote_mid:
-            mid_tested = True
+            ce_tested = True
         if j_low <= zone_low:
             fully_filled = True
             break
@@ -49,7 +49,7 @@ def find_ote_zone(df_15m, sweep: dict, displacement: dict) -> dict | None:
         "ote_mid": ote_mid,
         "fresh": not touched,  # طازجة = لم يمسسها السعر بعد (untouched)
         "touched": touched,
-        "mid_tested": mid_tested,
+        "ce_tested": ce_tested,
         "fully_filled": fully_filled,
         "leg_low": leg_low,
         "leg_high": leg_high,
