@@ -55,7 +55,7 @@ def find_order_block(df_15m, sweep: dict, displacement_idx: int, atr14) -> dict 
         ob_mid = zone_low + 0.5 * (zone_high - zone_low)
 
         touched = False
-        mid_tested = False
+        ce_tested = False
         fully_filled = False
 
         for j in range(displacement_idx + 1, n):
@@ -63,12 +63,12 @@ def find_order_block(df_15m, sweep: dict, displacement_idx: int, atr14) -> dict 
             if j_low <= zone_high:
                 touched = True
             if j_low <= ob_mid:
-                mid_tested = True
+                ce_tested = True
             if j_low <= ob_low:
                 fully_filled = True
                 break
 
-        freshness_map = {"touched": touched, "mid_tested": mid_tested, "fully_filled": fully_filled}
+        freshness_map = {"touched": touched, "ce_tested": ce_tested, "fully_filled": fully_filled}
         basis = getattr(Config, "FVG_FRESHNESS_BASIS", "fully_filled")
         fresh = not freshness_map.get(basis, fully_filled)
 
@@ -78,7 +78,7 @@ def find_order_block(df_15m, sweep: dict, displacement_idx: int, atr14) -> dict 
             "ob_low": ob_low,
             "fresh": fresh,
             "touched": touched,
-            "mid_tested": mid_tested,
+            "ce_tested": ce_tested,
             "fully_filled": fully_filled,
             "has_fvg_confluence": True,   # ثابتة True هنا لأننا لم نكن لنصل هذا السطر لولا ذلك
             "ob_idx": i,
