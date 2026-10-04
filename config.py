@@ -149,6 +149,7 @@ class Config:
     BREAKER_LOOKBACK = 8          # initial hypothesis -- نافذة البحث للخلف من swing_idx
     BREAKER_MIN_BODY_ATR = 0.15   # نفس فلسفة OB_MIN_BODY_ATR
     BREAKER_ISOLATION_WINDOW = 5  # نفس فلسفة OB_ISOLATION_WINDOW
+    BREAKER_REQUIRE_FVG_CONFLUENCE = True   # initial hypothesis -- نفس فلسفة OB، عند break_idx لا displacement_idx
      # ------------------------------------------------------------------
     # 9) Final (momentum) confirmation
     # ------------------------------------------------------------------
