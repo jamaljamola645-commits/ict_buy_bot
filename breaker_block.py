@@ -83,7 +83,7 @@ def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
                 fully_filled = True
                 break
 
-        freshness_map = {"touched": touched,"ce_tested": mid_tested, "fully_filled": fully_filled}
+        freshness_map = {"touched": touched,"ce_tested": ce_tested, "fully_filled": fully_filled}
         basis = getattr(Config, "FVG_FRESHNESS_BASIS", "fully_filled")
         fresh = not freshness_map.get(basis, fully_filled)
 
