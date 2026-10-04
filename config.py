@@ -99,7 +99,7 @@ class Config:
     SWEEP_RECLAIM_BUFFER_ATR = 0.05           # ✅ هامش الإغلاق فوق القاع
     SWEEP_MAX_PIVOT_AGE_CANDLES = 30           
     SWEEP_MIN_PROMINENCE_ATR = 0.35   # جديد: أقل بروز مطلوب للقاع عن أقرب قمة محلية
-    OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
+    
     # ------------------------------------------------------------------
     # 5) Displacement
     # ------------------------------------------------------------------
@@ -139,9 +139,9 @@ class Config:
     ZONE_TOUCH_RATIO = 0.85           # 1.0 = أي لمس للمنطقة، 0.5 = الوصول للمنتصف (القديم)
     CANCEL_ZONE_BUFFER_ATR = 0.15    # هامش تسامح للإغلاق تحت الحد السفلي
     CANCEL_ON_SL_WICK_BREACH = True  # إلغاء إن لمس ذيل أي شمعة مستوى الستوب
-    FVG_MIN_HEIGHT_PCT = 0.83  # الحد الأدنى لارتفاع الفجوة كنسبة مئوية (مثلاً 0.83%)
+    FVG_MIN_HEIGHT_PCT = 0.00  # الحد الأدنى لارتفاع الفجوة كنسبة مئوية (مثلاً 0.83%)
     # === الشروط الجديدة لتصفية الفجوات وضمان قوة التفعيل ===
-    FVG_MAX_PENETRATION_RATIO = 0.80      # إلغاء الفجوة فوراً إذا تم اختراق أكثر من 80% من عمقها (بالذيل أو الجسم)
+    # FVG_MAX_PENETRATION_RATIO = 0.80      # إلغاء الفجوة فوراً إذا تم اختراق أكثر من 80% من عمقها (بالذيل أو الجسم)
     TRIGGER_REQUIRE_CLOSE_ABOVE_MID = True # اشتراط إغلاق شمعة الدخول فوق منتصف الفجوة (fvg_mid)
     FVG_FRESHNESS_BASIS = "fully_filled"  # "touched" (الأكثر تحفظًا، القديم) | "ce_tested" | "fully_filled" (يسمح بأي لمس لم يُغلق تحت حافة الفجوة السفلية بالكامل)
     OB_REQUIRE_FVG_CONFLUENCE = True   # initial hypothesis -- اشتراط فجوة سعرية حقيقية (حتى لو غير طازجة) لصحة الـOB، بعد حادثة BCH
