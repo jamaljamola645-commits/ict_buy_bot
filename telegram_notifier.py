@@ -69,9 +69,9 @@ class TelegramNotifier:
         }.get(s.get("rating"), "⚪")
 
         # صفقات OTE: TP1 = قمة الموجة، وهناك TP3. غير ذلك يبقى الشكل القديم.
-        is_ote_targets = s.get("tp2_source") == "ote_fib_extension"
-        tp1_lbl = "قمة الموجة" if is_ote_targets else "1R"
-        tp2_lbl = "امتداد -0.27" if is_ote_targets else "أقرب سيولة معاكسة"
+        fib = s.get("tp2_source") == "fib_extension"
+        tp1_lbl = "قمة الموجة، حد أدنى 1R" if fib else "1R"
+        tp2_lbl = "امتداد -0.27، حد أدنى 2R" if fib else "أقرب سيولة معاكسة"
         tp3_line = f"TP3 (امتداد -0.62): {s['tp3']:.6f}\n" if s.get("tp3") else ""
 
         return (
