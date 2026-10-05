@@ -131,6 +131,17 @@ class Config:
     OB_LOOKBACK = 5                   # أقصى عدد شموع للبحث للخلف عن آخر شمعة هابطة قبل الـdisplacement
     OTE_FIB_SHALLOW = 0.618           # الحد الأعلى لمنطقة الـOTE (61.8% ارتداد)
     OTE_FIB_DEEP = 0.79               # الحد الأدنى لمنطقة الـOTE (79% ارتداد)
+    OTE_FIB_SHALLOW = 0.62            # عدّل القيمة القديمة 0.618 -> 0.62 (مطابق للمواصفات)
+    OTE_FIB_SWEET = 0.705             # جديد: نقطة الدخول المثالية
+    OTE_SWING_CONFIRM_CLOSES = 2      # جديد: إغلاقان متتاليان تحت القمة لتأكيدها
+    OTE_REQUIRE_CONFLUENCE = True     # جديد: اشتراط تقاطع مع FVG/OB/Breaker
+    OTE_USE_KILLZONES = True          # جديد: يُطبَّق على صفقات OTE فقط
+    OTE_KILLZONES = [(2, 5), (7, 10), (10, 12)]   # توقيت نيويورك
+    OTE_USE_FIB_TARGETS = True        # جديد: TP1/TP2/TP3 بامتدادات فيبوناتشي لصفقات OTE فقط
+    OTE_TP2_EXT = 0.27
+    OTE_TP3_EXT = 0.62
+    OTE_TP1_CLOSE_PCT = 50.0
+    OTE_SL_MODE = "ATR"               # "ATR" (الحالي) | "FIB" (leg_high - 1.05*range)
     OB_MIN_BODY_ATR = 0.25   # initial hypothesis -- يحتاج معايرة عبر backtest
     OB_ISOLATION_WINDOW = 5   # initial hypothesis -- يحتاج معايرة عبر backtest
     SETUP_EXPIRY_CANDLES = 12         # 6-8 شموع بدون retracement -> expired
