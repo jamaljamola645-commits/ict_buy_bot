@@ -24,7 +24,12 @@ def find_order_block(df_15m, sweep: dict, displacement_idx: int, atr14) -> dict 
     # تصحيح: فحص هندسي بحت بلا أي فلتر حجم -- فجوة صغيرة جدًا لا تزال دليلًا
     # كافيًا على اندفاع مؤسسي، ولا يجب رفض الـOB بسببها فقط لأنها "صغيرة"
     if getattr(Config, "OB_REQUIRE_FVG_CONFLUENCE", True):
-        if not has_bullish_imbalance(df_15m, displacement_idx):
+        try:
+            atr_disp = atr14.iloc[displacement_idx]
+            atr_at_disp = float(atr_disp) if atr_disp == atr_disp else None
+        except Exception:
+            atr_at_disp = None
+        if not has_bullish_imbalance(df_15m, displacement_idx, atr_val=atr_at_disp):
             return None
 
     lookback_start = max(sweep_idx + 1, displacement_idx - 1 - Config.OB_LOOKBACK)
