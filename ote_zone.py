@@ -33,15 +33,20 @@ def _confirm_leg_high(df_15m, disp_idx: int):
     return high, hi_idx, below >= need   # بلا return مبكر
 
 
-def _scan_bullish_fvgs(df_15m, start: int, hi_idx: int, zone_low: float, zone_high: float) -> list:
-    """فجوات شرائية داخل الساق، تتقاطع مع نطاق OTE ولم تُغلق بعد."""
+def _scan_bullish_fvgs(df_15m, start: int, hi_idx: int, zone_low: float, zone_high: float, atr14=None) -> list:
+    """فجوات شرائية داخل الساق، تتقاطع مع نطاق OTE، بحجم كافٍ، ولم تُغلق بعد."""
     n = len(df_15m)
+    min_h = getattr(Config, "IMBALANCE_MIN_HEIGHT_ATR", 0.0)
     found = []
     for i in range(max(0, start), hi_idx - 1):          # i+2 <= hi_idx
         gap_low = float(df_15m["high"].iloc[i])
         gap_high = float(df_15m["low"].iloc[i + 2])
         if gap_high <= gap_low or not _overlap(gap_low, gap_high, zone_low, zone_high):
             continue
+        if atr14 is not None and min_h > 0:
+            a = float(atr14.iloc[i + 1])
+            if a == a and a > 0 and (gap_high - gap_low) < min_h * a:
+                continue                                 # فجوة أصغر من الحد الأدنى
         if i + 3 < n and float(df_15m["low"].iloc[i + 3:].min()) <= gap_low:
             continue                                     # أُغلقت
         found.append("FVG")
@@ -63,7 +68,7 @@ def _external_confluence(confluence_zones, zone_low: float, zone_high: float) ->
     return hits
 
 
-def find_ote_zone(df_15m, sweep: dict, displacement: dict, confluence_zones=None) -> dict | None:
+def find_ote_zone(df_15m, sweep: dict, displacement: dict, confluence_zones=None, atr14=None) -> dict | None:
     leg_low = float(sweep["sweep_low"])
     disp_idx = int(displacement["displacement_idx"])
 
@@ -95,7 +100,7 @@ def find_ote_zone(df_15m, sweep: dict, displacement: dict, confluence_zones=None
             fully_filled = True
             break
 
-    confluence = _scan_bullish_fvgs(df_15m, int(sweep.get("sweep_idx", 0)), hi_idx, zone_low, zone_high)
+    confluence = _scan_bullish_fvgs(df_15m, int(sweep.get("sweep_idx", 0)), hi_idx, zone_low, zone_high, atr14)
     confluence += _external_confluence(confluence_zones, zone_low, zone_high)
     has_conf = len(confluence) > 0
     conf_ok = has_conf or not getattr(Config, "OTE_REQUIRE_CONFLUENCE", True)
