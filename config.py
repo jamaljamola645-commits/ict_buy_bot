@@ -140,7 +140,7 @@ class Config:
     CANCEL_ZONE_BUFFER_ATR = 0.15    # هامش تسامح للإغلاق تحت الحد السفلي
     CANCEL_ON_SL_WICK_BREACH = True  # إلغاء إن لمس ذيل أي شمعة مستوى الستوب
     FVG_MIN_HEIGHT_PCT = 0.70  # الحد الأدنى لارتفاع الفجوة كنسبة مئوية (مثلاً 0.83%)
-    IMBALANCE_MIN_HEIGHT_ATR = 0.0   # 0.0 = أي حجم فجوة يكفي كدليل اندفاع لتأكيد OB/Breaker (سلوكك الحالي المطلوب)
+    IMBALANCE_MIN_HEIGHT_ATR = 0.20   # 0.0 = أي حجم فجوة يكفي كدليل اندفاع لتأكيد OB/Breaker (سلوكك الحالي المطلوب)
     # === الشروط الجديدة لتصفية الفجوات وضمان قوة التفعيل ===
     # FVG_MAX_PENETRATION_RATIO = 0.80      # إلغاء الفجوة فوراً إذا تم اختراق أكثر من 80% من عمقها (بالذيل أو الجسم)
     TRIGGER_REQUIRE_CLOSE_ABOVE_MID = True # اشتراط إغلاق شمعة الدخول فوق منتصف الفجوة (fvg_mid)
