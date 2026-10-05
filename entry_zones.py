@@ -63,7 +63,10 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
         }
 
     # 4. Optimal Trade Entry (OTE)
-    ote = find_ote_zone(df_15m, sweep, displacement)
+    ote = find_ote_zone(
+        df_15m, sweep, displacement,
+        confluence_zones=[("FVG", fvg), ("OB", ob), ("BREAKER", breaker)],
+    )
     if ote and ote.get("fresh"):
         return {
             "type": "OTE",
