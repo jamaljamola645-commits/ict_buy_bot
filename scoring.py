@@ -75,21 +75,17 @@ def score_displacement(disp: dict) -> float:
 
 def score_entry_zone_quality(zone: dict, atr_val: float) -> float:
     """
-    مُعمَّمة لأي نوع منطقة دخول (FVG/OB/OTE)، بدل FVG فقط سابقًا.
-    OTE لا يملك مفهوم "فجوة/امتلاء" طبيعي (نطاق فيبوناتشي هندسي بحت)، فيُعطى
-    قيمة أساسية ثابتة متحفظة إلى حين معايرتها عبر backtest فعلي.
+    جودة المنطقة = قاعدة حسب النوع (FVG >= OB >= BREAKER >= OTE) + مكافأة حجم (حتى ZONE_SIZE_BONUS_MAX).
+    OTE نطاق فيبوناتشي هندسي بلا دليل بنيوي، فيأخذ القاعدة فقط بلا مكافأة حجم.
     """
     if not zone.get("fresh"):
         return 0.0
-
-    if zone.get("type") == "OTE":
-        return 0.6
-
-    gap = zone.get("zone_high", 0.0) - zone.get("zone_low", 0.0)
-    if not atr_val or atr_val <= 0:
-        return 0.5
-    gap_atr = gap / atr_val
-    return _linear_score(gap_atr, 0.05, 0.5)
+    ztype = zone.get("type", "FVG")
+    base = Config.ZONE_TYPE_BASE_QUALITY.get(ztype, 0.5)
+    if ztype == "OTE" or not atr_val or atr_val <= 0:
+        return base
+    gap_atr = (zone.get("zone_high", 0.0) - zone.get("zone_low", 0.0)) / atr_val
+    return _clip01(base + Config.ZONE_SIZE_BONUS_MAX * _linear_score(gap_atr, 0.05, 0.5))
 
 
 def score_volume(rvol: float | None) -> float:
