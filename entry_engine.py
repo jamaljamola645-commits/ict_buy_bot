@@ -45,14 +45,12 @@ def create_pending_setup(symbol: str, sweep: dict, displacement: dict, zone: dic
     zone_low = zone["zone_low"]
     zone_high = zone["zone_high"]
     entry_price = zone_low + Config.ENTRY_ZONE_RATIO * (zone_high - zone_low)
-    sl = compute_stop_loss(sweep["sweep_low"], atr_val)
+    sl = compute_stop_loss(sweep["sweep_low"], atr_val, leg_high=zone.get("leg_high"))
+
     if zone.get("type") == "OTE":
         d = zone.get("detail") or {}
         if d.get("ote_mid") is not None:
-            entry_price = float(d["ote_mid"])                     # 0.705 صريحة
-        if Config.OTE_SL_MODE == "FIB" and d.get("leg_high") and d.get("leg_low"):
-            rng = d["leg_high"] - d["leg_low"]
-            sl = d["leg_high"] - 1.05 * rng
+            entry_price = float(d["ote_mid"])        # 0.705 صريحة
 
     return PendingSetup(
         symbol=symbol,
