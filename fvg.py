@@ -8,14 +8,12 @@ from __future__ import annotations
 from config import Config
 
 
-def has_bullish_imbalance(df_15m, displacement_idx: int) -> bool:
+def has_bullish_imbalance(df_15m, displacement_idx: int, atr_val: float | None = None) -> bool:
     """
-    فحص هندسي بحت: هل توجد فجوة سعرية بين ذيل الشمعة السابقة للديسبليسمنت
-    وذيل الشمعة التالية له؟ بصرف النظر تمامًا عن حجمها (ATR/%) أو طزاجتها
-    لاحقًا -- هذا هو التعريف الأدنى لوجود "دليل اندفاع مؤسسي" وفق SMC، مستقل
-    عن أي فلترة عملية إضافية (الحجم الأدنى اللازم لتصلح كمنطقة دخول مستقلة).
-    مصدر وحيد للتعريف الهندسي -- تستخدمها find_fresh_fvg داخليًا، ويستوردها
-    order_block.py مباشرة لتفادي ازدواج المنطق وخطر تعارضه لاحقًا.
+    فحص هندسي بحت لوجود فجوة. atr_val اختياري تمامًا -- إن تُرك None (كما في
+    استدعاء find_fresh_fvg الداخلي)، يُكتفى بالفحص الهندسي الخالص بصرف النظر
+    عن الحجم. فلتر IMBALANCE_MIN_HEIGHT_ATR (افتراضيًا 0.0) يُستخدَم فقط حين
+    يُمرَّر atr_val صراحة من order_block.py/breaker_block.py، ومُعطَّل افتراضيًا.
     """
     n = len(df_15m)
     c3_idx = displacement_idx + 1
@@ -24,8 +22,13 @@ def has_bullish_imbalance(df_15m, displacement_idx: int) -> bool:
         return False
     c1_high = float(df_15m["high"].iloc[c1_idx])
     c3_low = float(df_15m["low"].iloc[c3_idx])
-    return c3_low > c1_high
+    if not (c3_low > c1_high):
+        return False
 
+    min_atr = getattr(Config, "IMBALANCE_MIN_HEIGHT_ATR", 0.0)
+    if min_atr and atr_val is not None and atr_val > 0:
+        return (c3_low - c1_high) >= min_atr * atr_val
+    return True
 
 def find_fresh_fvg(df_15m, displacement_idx: int, atr_val: float | None = None) -> dict | None:
     if not has_bullish_imbalance(df_15m, displacement_idx):
