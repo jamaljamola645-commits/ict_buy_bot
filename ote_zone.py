@@ -15,7 +15,7 @@ def _overlap(a_low, a_high, b_low, b_high) -> bool:
 
 
 def _confirm_leg_high(df_15m, disp_idx: int):
-    """يتتبع أعلى قمة بعد الـDisplacement؛ تُؤكَّد بعد N إغلاقات متتالية تحتها."""
+    """أعلى قمة فعلية بعد الـDisplacement، وتُؤكَّد بإغلاقين متتاليين تحتها حتى آخر شمعة."""
     n = len(df_15m)
     need = getattr(Config, "OTE_SWING_CONFIRM_CLOSES", 2)
     high = float(df_15m["high"].iloc[disp_idx])
@@ -24,13 +24,13 @@ def _confirm_leg_high(df_15m, disp_idx: int):
     for j in range(disp_idx + 1, n):
         hj = float(df_15m["high"].iloc[j])
         cj = float(df_15m["close"].iloc[j])
-        if hj > high:
+        if hj > high:                 # قمة جديدة: تُلغى القمة السابقة ويُصفَّر العدّاد
             high, hi_idx, below = hj, j, 0
-            continue
-        below = below + 1 if cj < high else 0
-        if below >= need:
-            return high, hi_idx, True
-    return high, hi_idx, False
+        elif cj < high:
+            below += 1
+        else:
+            below = 0
+    return high, hi_idx, below >= need   # بلا return مبكر
 
 
 def _scan_bullish_fvgs(df_15m, start: int, hi_idx: int, zone_low: float, zone_high: float) -> list:
