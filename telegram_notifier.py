@@ -68,13 +68,20 @@ class TelegramNotifier:
             "WEAK": "🟠",
         }.get(s.get("rating"), "⚪")
 
+        # صفقات OTE: TP1 = قمة الموجة، وهناك TP3. غير ذلك يبقى الشكل القديم.
+        is_ote_targets = s.get("tp2_source") == "ote_fib_extension"
+        tp1_lbl = "قمة الموجة" if is_ote_targets else "1R"
+        tp2_lbl = "امتداد -0.27" if is_ote_targets else "أقرب سيولة معاكسة"
+        tp3_line = f"TP3 (امتداد -0.62): {s['tp3']:.6f}\n" if s.get("tp3") else ""
+
         return (
             f"{rating_emoji} BUY SIGNAL — {s['symbol']}\n"
             f"التقييم: {s['rating']} ({s['score']}/100)\n\n"
             f"Entry: {s['entry']:.6f}\n"
             f"Stop Loss: {s['sl']:.6f}\n"
-            f"TP1 (1R, إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
-            f"TP2 (أقرب سيولة معاكسة): {s['tp2']:.6f}\n\n"
+            f"TP1 ({tp1_lbl}, إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
+            f"TP2 ({tp2_lbl}): {s['tp2']:.6f}\n"
+            f"{tp3_line}\n"
             f"Net RR: {s['net_rr']:.2f}\n"
             f"Expected Value: {s['ev']:.3f}R\n\n"
             f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
