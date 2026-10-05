@@ -19,6 +19,8 @@ from order_block import find_order_block
 from breaker_block import find_breaker_block
 from ote_zone import find_ote_zone
 
+import logging
+log = logging.getLogger("ICT-Buy-Bot.entry_zones")
 
 def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | None:
     """
@@ -66,7 +68,11 @@ def find_entry_zone(df_15m, sweep: dict, displacement: dict, atr14) -> dict | No
     ote = find_ote_zone(
         df_15m, sweep, displacement,
         confluence_zones=[("FVG", fvg), ("OB", ob), ("BREAKER", breaker)],
+        atr14=atr14,
     )
+    if ote and not ote.get("touched") and not ote.get("has_confluence") and not ote.get("fresh"):
+        log.debug("OTE rejected: no confluence")   
+        
     if ote and ote.get("fresh"):
         return {
             "type": "OTE",
