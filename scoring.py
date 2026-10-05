@@ -76,13 +76,19 @@ def score_displacement(disp: dict) -> float:
 def score_entry_zone_quality(zone: dict, atr_val: float) -> float:
     """
     جودة المنطقة = قاعدة حسب النوع (FVG >= OB >= BREAKER >= OTE) + مكافأة حجم (حتى ZONE_SIZE_BONUS_MAX).
-    OTE نطاق فيبوناتشي هندسي بلا دليل بنيوي، فيأخذ القاعدة فقط بلا مكافأة حجم.
+    OTE: بلا مكافأة حجم، لكن يحصل على مكافأة توافق إن تقاطع مع FVG/OB/Breaker.
     """
     if not zone.get("fresh"):
         return 0.0
     ztype = zone.get("type", "FVG")
     base = Config.ZONE_TYPE_BASE_QUALITY.get(ztype, 0.5)
-    if ztype == "OTE" or not atr_val or atr_val <= 0:
+
+    if ztype == "OTE":
+        detail = zone.get("detail") if isinstance(zone.get("detail"), dict) else {}
+        bonus = getattr(Config, "OTE_CONFLUENCE_BONUS", 0.20) if detail.get("has_confluence") else 0.0
+        return _clip01(base + bonus)
+
+    if not atr_val or atr_val <= 0:
         return base
     gap_atr = (zone.get("zone_high", 0.0) - zone.get("zone_low", 0.0)) / atr_val
     return _clip01(base + Config.ZONE_SIZE_BONUS_MAX * _linear_score(gap_atr, 0.05, 0.5))
