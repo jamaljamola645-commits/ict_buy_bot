@@ -85,7 +85,7 @@ def find_order_block(df_15m, sweep: dict, displacement_idx: int, atr14) -> dict 
             "touched": touched,
             "ce_tested": ce_tested,
             "fully_filled": fully_filled,
-            "has_fvg_confluence": True,   # ثابتة True هنا لأننا لم نكن لنصل هذا السطر لولا ذلك
+            "has_fvg_confluence": has_bullish_imbalance(df_15m, displacement_idx),
             "ob_idx": i,
         }
     return None
