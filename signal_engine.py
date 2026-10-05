@@ -18,7 +18,7 @@ from indicators import atr
 from liquidity_sweep import iter_liquidity_sweeps
 from displacement import find_displacement
 from entry_zones import find_entry_zone
-from risk_engine import find_opposing_liquidity, compute_net_rr, compute_expected_value
+from risk_engine import find_opposing_liquidity, compute_net_rr, compute_expected_value, compute_fib_targets
 from scoring import (
     compute_quality_score,
     score_market_regime,
@@ -57,7 +57,15 @@ def scan_symbol_for_new_setup(df_15m, df_1h=None, skip_fn=None) -> dict | None:
         zone = find_entry_zone(df_15m, sweep, displacement, atr14)
         if not zone or not isinstance(zone, dict):
             continue
-
+          
+        di = int(disp_idx)
+        zdetail = zone.get("detail") if isinstance(zone.get("detail"), dict) else {}
+        if zone.get("type") == "OTE" and zdetail.get("leg_high"):
+            zone["leg_low"], zone["leg_high"] = zdetail["leg_low"], zdetail["leg_high"]   # قمة مؤكَّدة
+        else:
+            zone["leg_low"] = float(sweep["sweep_low"])
+            zone["leg_high"] = float(df_15m["high"].iloc[di:].max())
+          
         displacement["displacement_ts"] = str(df_15m.index[int(disp_idx)])
         return {
             "sweep": sweep, "displacement": displacement, "zone": zone,
@@ -126,21 +134,18 @@ def build_signal(
     if risk <= 0:
         return {"rejected": True, "reason": "invalid_risk_non_positive"}
 
-    ote_targets = None
-    if zone.get("type") == "OTE" and Config.OTE_USE_FIB_TARGETS:
+    fib_targets = None
+    if Config.USE_FIB_TARGETS and zone.get("type", "FVG") in Config.FIB_TARGETS_ZONES:
         d = zone.get("detail") if isinstance(zone.get("detail"), dict) else {}
-        lh, ll = d.get("leg_high"), d.get("leg_low")
-        if lh and ll and lh > ll and lh > entry:
-            rng = lh - ll
-            ote_targets = {
-                "tp1": lh,
-                "tp2": lh + Config.OTE_TP2_EXT * rng,
-                "tp3": lh + Config.OTE_TP3_EXT * rng,
-            }
+        fib_targets = compute_fib_targets(
+            entry, sl,
+            zone.get("leg_low", d.get("leg_low")),
+            zone.get("leg_high", d.get("leg_high")),
+        )
 
-    if ote_targets:
-        tp2 = ote_targets["tp2"]
-        tp2_source = "ote_fib_extension"
+    if fib_targets:
+        tp2 = fib_targets["tp2"]
+        tp2_source = "fib_extension"
     else:
         atr_htf = atr(df_4h_htf, 14)
         tp2 = find_opposing_liquidity(
@@ -201,7 +206,7 @@ def build_signal(
     if score["total"] < Config.SCORE_INVALID_MAX:
         return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr}
 
-    tp1 = ote_targets["tp1"] if ote_targets else entry + Config.TP1_R_MULTIPLE * risk
+    tp1 = fib_targets["tp1"] if fib_targets else entry + Config.TP1_R_MULTIPLE * risk
 
     return {
         "rejected": False,
@@ -209,8 +214,8 @@ def build_signal(
         "entry": entry,
         "sl": sl,
         "tp1": tp1,
-        "tp1_close_pct": Config.OTE_TP1_CLOSE_PCT if ote_targets else Config.TP1_CLOSE_PCT,
-        "tp3": ote_targets["tp3"] if ote_targets else None,
+        "tp1_close_pct": Config.TP1_CLOSE_PCT_FIB if fib_targets else Config.TP1_CLOSE_PCT,
+        "tp3": fib_targets["tp3"] if fib_targets else None,
         "tp2": tp2,
         "net_rr": net_rr,
         "ev": ev,
