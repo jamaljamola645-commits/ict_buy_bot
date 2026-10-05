@@ -46,6 +46,13 @@ def create_pending_setup(symbol: str, sweep: dict, displacement: dict, zone: dic
     zone_high = zone["zone_high"]
     entry_price = zone_low + Config.ENTRY_ZONE_RATIO * (zone_high - zone_low)
     sl = compute_stop_loss(sweep["sweep_low"], atr_val)
+    if zone.get("type") == "OTE":
+        d = zone.get("detail") or {}
+        if d.get("ote_mid") is not None:
+            entry_price = float(d["ote_mid"])                     # 0.705 صريحة
+        if Config.OTE_SL_MODE == "FIB" and d.get("leg_high") and d.get("leg_low"):
+            rng = d["leg_high"] - d["leg_low"]
+            sl = d["leg_high"] - 1.05 * rng
 
     return PendingSetup(
         symbol=symbol,
@@ -148,7 +155,15 @@ def _secondary_momentum_snapshot(rsi14, ema_fast_series, ema_slow_series) -> dic
 
     return {"rsi_value": rsi_val, "rsi_rising": rsi_rising, "ema_fast_gt_slow": ema_ok}
 
-
+def _in_ote_killzone(ts) -> bool:
+    import pandas as pd
+    from zoneinfo import ZoneInfo
+    t = pd.Timestamp(ts)
+    t = t.tz_localize("UTC") if t.tzinfo is None else t   # نفترض أن فهرس ccxt بتوقيت UTC
+    ny = t.tz_convert(ZoneInfo("America/New_York"))
+    h = ny.hour + ny.minute / 60.0
+    return any(s <= h < e for s, e in Config.OTE_KILLZONES)
+  
 def evaluate_pending_setup(
     setup: PendingSetup,
     df_15m,
@@ -203,6 +218,10 @@ def evaluate_pending_setup(
         cvd = _detect_cvd_confirmation(delta_info)
         reclaim = _detect_zone_reclaim(df_15m, last_idx, setup)
         price_confirmed = (rejection["confirmed"] or mss["confirmed"] or reclaim["confirmed"] or cvd["confirmed"])
+        if (price_confirmed and setup.zone_type == "OTE"
+                and Config.OTE_USE_KILLZONES
+                and not _in_ote_killzone(df_15m.index[-1])):
+            price_confirmed = False          # تجاهل الإشارة خارج الـKillzone
 
         if rejection["confirmed"]:
             method = "rejection_wick"
