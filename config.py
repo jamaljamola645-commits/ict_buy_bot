@@ -137,11 +137,6 @@ class Config:
     OTE_REQUIRE_CONFLUENCE = True     # جديد: اشتراط تقاطع مع FVG/OB/Breaker
     OTE_USE_KILLZONES = True          # جديد: يُطبَّق على صفقات OTE فقط
     OTE_KILLZONES = [(2, 5), (7, 10), (10, 12)]   # توقيت نيويورك
-    OTE_USE_FIB_TARGETS = True        # جديد: TP1/TP2/TP3 بامتدادات فيبوناتشي لصفقات OTE فقط
-    OTE_TP2_EXT = 0.27
-    OTE_TP3_EXT = 0.62
-    OTE_TP1_CLOSE_PCT = 50.0
-    OTE_SL_MODE = "ATR"               # "ATR" (الحالي) | "FIB" (leg_high - 1.05*range)
     OTE_CONFLUENCE_BONUS = 0.20   # initial hypothesis -- مكافأة OTE عند التوافق مع FVG/OB/Breaker
     OB_MIN_BODY_ATR = 0.25   # initial hypothesis -- يحتاج معايرة عبر backtest
     OB_ISOLATION_WINDOW = 5   # initial hypothesis -- يحتاج معايرة عبر backtest
@@ -224,7 +219,15 @@ class Config:
     TP2_MIN_R = 2.0              # أقرب قمة بنيوية تعطي على الأقل 2R إجمالي
     TP2_FALLBACK_R = 2.5         # إن لم توجد قمة مناسبة: الهدف = الدخول + 2.5R
     BREADTH_MEDIUM_MIN_SCORE = 70   # عند Breadth متوسط يكفي Score >= 70 بدل 80
-
+    # === منطق الأهداف/الوقف الموحّد لكل مناطق الدخول ===
+    USE_FIB_TARGETS = True                                  # False = الرجوع للمنطق القديم (1R + سيولة 4H، بلا TP3)
+    FIB_TARGETS_ZONES = {"FVG", "OB", "BREAKER", "OTE"}     # اجعلها {"OTE"} لحصرها في OTE فقط
+    TP2_EXT = 0.27                                          # امتداد TP2 فوق قمة الموجة
+    TP3_EXT = 0.62                                          # امتداد TP3 فوق قمة الموجة
+    TP3_MIN_GAP_R = 1.0                                     # أقل مسافة بين TP2 وTP3 بوحدة R
+    TP1_CLOSE_PCT_FIB = 50.0                                # نسبة الإغلاق عند TP1 في المنطق الجديد
+    SL_MODE = "ATR"                                         # "ATR" (الحالي) | "FIB" | "HYBRID"
+    SL_FIB_EXT = 0.05                                       # هامش 5% من طول الساق (لـFIB/HYBRID)
     # ------------------------------------------------------------------
     # 12) Expected Value (من سجل الأداء التاريخي/الـbacktest)
     # ------------------------------------------------------------------
