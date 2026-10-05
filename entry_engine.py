@@ -155,11 +155,12 @@ def _secondary_momentum_snapshot(rsi14, ema_fast_series, ema_slow_series) -> dic
 
     return {"rsi_value": rsi_val, "rsi_rising": rsi_rising, "ema_fast_gt_slow": ema_ok}
 
-def _in_ote_killzone(ts) -> bool:
+def _in_ote_killzone(candle_open_ts) -> bool:
     import pandas as pd
     from zoneinfo import ZoneInfo
-    t = pd.Timestamp(ts)
-    t = t.tz_localize("UTC") if t.tzinfo is None else t   # نفترض أن فهرس ccxt بتوقيت UTC
+    t = pd.Timestamp(candle_open_ts)
+    t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    t = t + pd.Timedelta(minutes=Config.BAR_MINUTES_15M)    # وقت الإغلاق = وقت صدور الإشارة
     ny = t.tz_convert(ZoneInfo("America/New_York"))
     h = ny.hour + ny.minute / 60.0
     return any(s <= h < e for s, e in Config.OTE_KILLZONES)
