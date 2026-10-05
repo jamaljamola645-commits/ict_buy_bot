@@ -151,7 +151,14 @@ class Config:
     BREAKER_MIN_BODY_ATR = 0.15   # نفس فلسفة OB_MIN_BODY_ATR
     BREAKER_ISOLATION_WINDOW = 5  # نفس فلسفة OB_ISOLATION_WINDOW
     BREAKER_REQUIRE_FVG_CONFLUENCE = True   # initial hypothesis -- نفس فلسفة OB، عند break_idx لا displacement_idx
-     # ------------------------------------------------------------------
+    # ── Breaker Block (المنطق الجديد) ──
+    BREAKER_H1_BACKTRACK = 5            # كم شمعة نرجع من H1 لإيجاد آخر شمعة صاعدة
+    BREAKER_ZONE_LOW_MODE = "low"       # "low" = أدنى الشمعة | "close" = إغلاقها
+    BREAKER_MAX_BARS_TO_BREAK = 40      # أقصى عدد شموع بين الـ Sweep والكسر
+    BREAKER_BREAK_MIN_BODY_ATR = 0.6    # حد أدنى لجسم شمعة الكسر (0 = تعطيل)
+    BREAKER_FVG_MAX_DIST_ATR = 1.0      # أقصى بعد للـ FVG عن المنطقة بوحدة ATR
+    
+    # ------------------------------------------------------------------
     # 9) Final (momentum) confirmation
     # ------------------------------------------------------------------
     # ملاحظة: RSI/EMA مؤشرات متأخرة (lagging) -- تلتقط بداية الموجة الصاعدة
