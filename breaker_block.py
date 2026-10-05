@@ -65,9 +65,14 @@ def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
 
         # جديد: شرط تلازم الفجوة، مُطبَّق على break_idx تحديدًا
         if getattr(Config, "BREAKER_REQUIRE_FVG_CONFLUENCE", True):
-            if not has_bullish_imbalance(df_15m, break_idx):
-                continue  # جرّب شمعة breaker مرشحة أقدم بدل الاستسلام فورًا
-
+            try:
+                atr_break = atr14.iloc[break_idx]
+                atr_at_break = float(atr_break) if atr_break == atr_break else None
+            except Exception:
+                atr_at_break = None
+            if not has_bullish_imbalance(df_15m, break_idx, atr_val=atr_at_break):
+                continue
+              
         touched = False
         fully_filled = False
         midpoint = zone_low + 0.5 * (zone_high - zone_low)
