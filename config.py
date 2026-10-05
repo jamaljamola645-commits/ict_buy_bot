@@ -142,6 +142,7 @@ class Config:
     OTE_TP3_EXT = 0.62
     OTE_TP1_CLOSE_PCT = 50.0
     OTE_SL_MODE = "ATR"               # "ATR" (الحالي) | "FIB" (leg_high - 1.05*range)
+    OTE_CONFLUENCE_BONUS = 0.20   # initial hypothesis -- مكافأة OTE عند التوافق مع FVG/OB/Breaker
     OB_MIN_BODY_ATR = 0.25   # initial hypothesis -- يحتاج معايرة عبر backtest
     OB_ISOLATION_WINDOW = 5   # initial hypothesis -- يحتاج معايرة عبر backtest
     SETUP_EXPIRY_CANDLES = 12         # 6-8 شموع بدون retracement -> expired
