@@ -126,14 +126,30 @@ def build_signal(
     if risk <= 0:
         return {"rejected": True, "reason": "invalid_risk_non_positive"}
 
-    atr_htf = atr(df_4h_htf, 14)
-    tp2 = find_opposing_liquidity(
-        df_4h_htf, entry, atr_htf, min_price=entry + Config.TP2_MIN_R * risk
-    )
-    tp2_source = "structure"
-    if tp2 is None:
-        tp2 = entry + Config.TP2_FALLBACK_R * risk
-        tp2_source = "r_multiple_fallback"
+    ote_targets = None
+    if zone.get("type") == "OTE" and Config.OTE_USE_FIB_TARGETS:
+        d = zone.get("detail") if isinstance(zone.get("detail"), dict) else {}
+        lh, ll = d.get("leg_high"), d.get("leg_low")
+        if lh and ll and lh > ll and lh > entry:
+            rng = lh - ll
+            ote_targets = {
+                "tp1": lh,
+                "tp2": lh + Config.OTE_TP2_EXT * rng,
+                "tp3": lh + Config.OTE_TP3_EXT * rng,
+            }
+
+    if ote_targets:
+        tp2 = ote_targets["tp2"]
+        tp2_source = "ote_fib_extension"
+    else:
+        atr_htf = atr(df_4h_htf, 14)
+        tp2 = find_opposing_liquidity(
+            df_4h_htf, entry, atr_htf, min_price=entry + Config.TP2_MIN_R * risk
+        )
+        tp2_source = "structure"
+        if tp2 is None:
+            tp2 = entry + Config.TP2_FALLBACK_R * risk
+            tp2_source = "r_multiple_fallback"
       
     net_rr = compute_net_rr(
         entry=entry,
@@ -185,7 +201,7 @@ def build_signal(
     if score["total"] < Config.SCORE_INVALID_MAX:
         return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr}
 
-    tp1 = entry + Config.TP1_R_MULTIPLE * risk
+    tp1 = ote_targets["tp1"] if ote_targets else entry + Config.TP1_R_MULTIPLE * risk
 
     return {
         "rejected": False,
@@ -193,7 +209,8 @@ def build_signal(
         "entry": entry,
         "sl": sl,
         "tp1": tp1,
-        "tp1_close_pct": Config.TP1_CLOSE_PCT,
+        "tp1_close_pct": Config.OTE_TP1_CLOSE_PCT if ote_targets else Config.TP1_CLOSE_PCT,
+        "tp3": ote_targets["tp3"] if ote_targets else None,
         "tp2": tp2,
         "net_rr": net_rr,
         "ev": ev,
