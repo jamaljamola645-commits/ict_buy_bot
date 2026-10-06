@@ -162,6 +162,22 @@ def _in_ote_killzone(candle_open_ts) -> bool:
     ny = t.tz_convert(ZoneInfo("America/New_York"))
     h = ny.hour + ny.minute / 60.0
     return any(s <= h < e for s, e in Config.OTE_KILLZONES)
+
+def _confirm_candle_gate(df_15m, idx: int, setup) -> dict:
+    """بوابة موحّدة لشمعة التأكيد: لون الشمعة + موقع الإغلاق من المنطقة + حد المطاردة."""
+    o = float(df_15m["open"].iloc[idx])
+    c = float(df_15m["close"].iloc[idx])
+    zone_mid = setup.zone_low + 0.5 * (setup.zone_high - setup.zone_low)
+    max_close = setup.zone_high + Config.MAX_CHASE_ATR * (setup.atr_at_detection or 0.0)
+
+    reasons = []
+    if Config.CONFIRM_REQUIRE_BULLISH_CANDLE and not (c > o):
+        reasons.append("bearish_candle")
+    if Config.TRIGGER_REQUIRE_CLOSE_ABOVE_MID and c <= zone_mid:
+        reasons.append("close_not_above_zone_mid")
+    if c > max_close:
+        reasons.append("price_extended_chasing")
+    return {"ok": not reasons, "reasons": reasons, "zone_mid": zone_mid, "max_close": max_close}
   
 def evaluate_pending_setup(
     setup: PendingSetup,
@@ -242,6 +258,11 @@ def evaluate_pending_setup(
             **_secondary_momentum_snapshot(rsi14, ema_fast_series, ema_slow_series),
         }
 
+        gate = _confirm_candle_gate(df_15m, last_idx, setup)
+        confirmation["candle_gate"] = gate
+        if price_confirmed and not gate["ok"]:
+            price_confirmed = False      # يكمل المسار: WAIT أو انتهاء أو مراقبة ثانوية بشكل طبيعي
+          
         if price_confirmed:
             return {
                 "action": "TRIGGER",
@@ -276,9 +297,20 @@ def evaluate_with_catchup(setup, df_15m, **kw) -> dict:
         return evaluate_pending_setup(setup, df_15m, **kw)
     if len(newer) <= 1:
         return evaluate_pending_setup(setup, df_15m, **kw)
+    
     result = None
     for ts in newer[:-1]:
-        result = evaluate_pending_setup(setup, df_15m.loc[:ts])
+        # نقيّم الشموع السابقة الفائتة واحدة تلو الأخرى مع تمرير **kw
+        result = evaluate_pending_setup(setup, df_15m.loc[:ts], **kw)
+        
+        # 1. إذا تحقق شرط الدخول على شمعة قديمة، نتجاهله فوراً
+        # لمنع الشراء المتأخر بسعر اليوم الحالي المرتفع
+        if result["action"] == "TRIGGER":
+            continue
+            
+        # 2. إذا حدث إلغاء (CANCEL) أو انتهاء صلاحية (EXPIRE)، نرجعه فوراً لإنهاء الـ Setup
         if result["action"] != "WAIT":
             return result
+            
+    # في النهاية نقيّم الشمعة الحالية الأحدث فقط، وعليها فقط يُسمح بتفعيل TRIGGER
     return evaluate_pending_setup(setup, df_15m, **kw)
