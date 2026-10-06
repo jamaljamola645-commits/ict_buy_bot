@@ -78,6 +78,8 @@ class TelegramNotifier:
             f"{rating_emoji} BUY SIGNAL — {s['symbol']}\n"
             f"التقييم: {s['rating']} ({s['score']}/100)\n\n"
             f"Entry: {s['entry']:.6f}\n"
+            f"Zone entry: {s['setup_entry_price']:.6f}\n" if s.get("setup_entry_price") else ""
+            f"Trigger: {s.get('confirmation_method', 'N/A')}\n"
             f"Stop Loss: {s['sl']:.6f}\n"
             f"TP1 ({tp1_lbl}, إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
             f"TP2 ({tp2_lbl}): {s['tp2']:.6f}\n"
