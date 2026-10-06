@@ -133,7 +133,16 @@ def build_signal(
     risk = entry - sl
     if risk <= 0:
         return {"rejected": True, "reason": "invalid_risk_non_positive"}
-
+      
+    _zh = zone.get("zone_high")
+    if _zh is not None and atr_val and entry > _zh + Config.MAX_CHASE_ATR * atr_val:
+        return {
+            "rejected": True,
+            "reason": "price_extended_chasing",
+            "entry": entry,
+            "zone_high": _zh,
+        }
+      
     fib_targets = None
     if Config.USE_FIB_TARGETS and zone.get("type", "FVG") in Config.FIB_TARGETS_ZONES:
         d = zone.get("detail") if isinstance(zone.get("detail"), dict) else {}
@@ -233,4 +242,6 @@ def build_signal(
         "breadth_pct": breadth.get("breadth_pct", 0.0),
         "hard_gates": hard,
         "tp2_source": tp2_source,
+        "confirmation_method": confirmation.get("method"),
+
     }
