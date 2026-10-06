@@ -177,6 +177,10 @@ def _confirm_candle_gate(df_15m, idx: int, setup) -> dict:
         reasons.append("close_not_above_zone_mid")
     if c > max_close:
         reasons.append("price_extended_chasing")
+    k = max(1, Config.CONFIRM_ZONE_PROXIMITY_CANDLES)
+    recent_low = float(df_15m["low"].iloc[max(0, idx - k + 1): idx + 1].min())
+    if recent_low > _touch_level(setup):
+        reasons.append("no_recent_zone_touch")
     return {"ok": not reasons, "reasons": reasons, "zone_mid": zone_mid, "max_close": max_close}
   
 def evaluate_pending_setup(
@@ -223,6 +227,13 @@ def evaluate_pending_setup(
     if Config.CANCEL_ON_SWEEP_LOW_INVALIDATED and last_close < setup.sweep_low:
         return {"action": "CANCEL", "reason": "sweep_low_invalidated", "confirmation": None}
 
+    # OTE فقط: امتداد الموجة لقمة أعلى قبل أي لمس يُبطل النطاق (الساق تغيّرت)
+    if setup.zone_type == "OTE" and not setup.retracement_touched:
+        _z = (setup.detection_snapshot or {}).get("zone") or {}
+        _lh = _z.get("leg_high") or (_z.get("detail") or {}).get("leg_high")
+        if _lh and float(df_15m["high"].iloc[-1]) > float(_lh):
+            return {"action": "CANCEL", "reason": "ote_leg_extended", "confirmation": None}
+          
     # 3) هل لمس السعر منطقة الدخول؟ -- بلا تغيير
     if not setup.retracement_touched and last_low <= _touch_level(setup):
         setup.retracement_touched = True
