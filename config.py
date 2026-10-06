@@ -276,3 +276,5 @@ class Config:
     # عملات مستقرة/مربوطة بعملات ورقية: تُستبعد من universe (تُشوّه الـBreadth ولا معنى لتحليل Sweep عليها)
     EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "TUSD", "USDP", "DAI", "USDE", "USD1", "RLUSD", "EUR", "AEUR"}
     VOL_LOW_IS_HARD_GATE = False   # False: التقلب المنخفض لا يمنع البحث (يُعاقَب في الـScore فقط)
+    CONFIRM_REQUIRE_BULLISH_CANDLE = True   # شمعة التأكيد يجب أن تكون خضراء (close > open)
+    MAX_CHASE_ATR = 0.30                    # أقصى ابتعاد لإغلاق التأكيد فوق الحد العلوي للمنطقة (بوحدة ATR)
