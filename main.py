@@ -119,7 +119,6 @@ REJECTION_REASONS_AR = {
     "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
     "price_extended_chasing": "السعر ابتعد كثيرًا عن منطقة الدخول (مطاردة سعر)",
 }
-}
 SECONDARY_WATCH_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر لمنطقة الدخول خلال النافذة الأساسية -- تم تمديد المراقبة",
     "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد خلال النافذة الأساسية -- تم تمديد المراقبة",
