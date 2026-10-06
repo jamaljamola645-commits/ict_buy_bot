@@ -104,6 +104,7 @@ CYCLE_SUMMARY_INTERVAL_CYCLES = getattr(Config, "CYCLE_SUMMARY_INTERVAL_CYCLES",
 CANCEL_REASONS_AR = {
     "close_below_entry_zone": "إغلاق شمعة كامل تحت منطقة الدخول (FVG/OB/Breaker/OTE)",
     "sweep_low_invalidated": "انكسار قاع الـSweep",
+    "ote_leg_extended": "امتدت الموجة لقمة أعلى قبل عودة السعر للمنطقة، فلم يعد نطاق OTE صالحًا",
 }
 EXPIRE_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر إلى منطقة الدخول خلال المدة المسموحة",
