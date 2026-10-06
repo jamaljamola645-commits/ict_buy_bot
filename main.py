@@ -116,6 +116,9 @@ REJECTION_REASONS_AR = {
     "hard_gate_failed": "فشل أحد الشروط الإلزامية",
     "non_positive_expected_value": "القيمة المتوقعة (EV) سلبية",
     "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
+    "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
+    "price_extended_chasing": "السعر ابتعد كثيرًا عن منطقة الدخول (مطاردة سعر)",
+}
 }
 SECONDARY_WATCH_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر لمنطقة الدخول خلال النافذة الأساسية -- تم تمديد المراقبة",
@@ -243,7 +246,12 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 continue
 
             if result["action"] == "TRIGGER":
-                log.info(f"{symbol}: retracement reached -> بناء الإشارة النهائية")
+                _c = result.get("confirmation") or {}
+                log.info(
+                    f"{symbol}: TRIGGER method={_c.get('method')} "
+                    f"close={float(df_15m['close'].iloc[-1])} zone=[{setup.zone_low}, {setup.zone_high}] "
+                    f"waited={setup.candles_waited}"
+                )
                 atr14 = atr(df_15m, 14)
                 df_4h = get_cached_4h(exchange, symbol, cache)
                 htf = check_htf_bias(df_4h)
@@ -320,6 +328,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     zone=zone_full,
                     confirmation=result.get("confirmation"),
                 )
+                signal["setup_entry_price"] = setup.entry_price
                 log_signal_event(symbol, signal) 
 
                 state.remove_pending_setup(symbol)
