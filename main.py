@@ -116,7 +116,6 @@ REJECTION_REASONS_AR = {
     "hard_gate_failed": "فشل أحد الشروط الإلزامية",
     "non_positive_expected_value": "القيمة المتوقعة (EV) سلبية",
     "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
-    "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
     "price_extended_chasing": "السعر ابتعد كثيرًا عن منطقة الدخول (مطاردة سعر)",
 }
 SECONDARY_WATCH_REASONS_AR = {
