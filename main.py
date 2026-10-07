@@ -217,6 +217,8 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                         f"close_pos={(_c.get('rejection_wick') or {}).get('close_position')} "
                         f"micro_high={(_c.get('micro_mss') or {}).get('micro_high')} "
                         f"close={float(df_15m['close'].iloc[-1])} zone_high={setup.zone_high}"
+                        f"close={float(df_15m['close'].iloc[-1])} zone_high={setup.zone_high} "
+                        f"gate={(_c.get('candle_gate') or {}).get('reasons')}"
                     )
                 continue
               
@@ -336,6 +338,8 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     log.info(f"{symbol}: تم رفض الإشارة عند التفعيل -> {signal.get('reason')}")
                     reason_ar = REJECTION_REASONS_AR.get(signal.get("reason"), signal.get("reason", "غير معروف"))
                     details = _format_hard_gate_failures(signal) if signal.get("reason") == "hard_gate_failed" else ""
+                    if signal.get("reason") == "price_extended_chasing":
+                        details = f"entry={signal.get('entry'):.6f} | zone_high={signal.get('zone_high'):.6f}"
                     notifier.send_rejected(symbol, reason_ar, details)
                     state.mark_setup_expired(
                         symbol, setup.swing_low, setup.sweep_low,
