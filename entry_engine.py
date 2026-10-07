@@ -271,7 +271,8 @@ def evaluate_pending_setup(
 
         gate = _confirm_candle_gate(df_15m, last_idx, setup)
         confirmation["candle_gate"] = gate
-        if price_confirmed and not gate["ok"]:
+        gate_blocked = bool(price_confirmed and not gate["ok"])
+        if gate_blocked:
             price_confirmed = False      # يكمل المسار: WAIT أو انتهاء أو مراقبة ثانوية بشكل طبيعي
           
         if price_confirmed:
@@ -286,7 +287,10 @@ def evaluate_pending_setup(
                 setup.status = "SECONDARY_WATCH"
                 return {"action": "SECONDARY_WATCH_ENTER", "reason": "price_confirmation_not_reached_before_expiry", "confirmation": confirmation}
             return {"action": "EXPIRE", "reason": "price_confirmation_not_reached_before_expiry", "confirmation": confirmation}
-        return {"action": "WAIT", "reason": "waiting_price_action_confirmation", "confirmation": confirmation}
+        _reason = "waiting_price_action_confirmation"
+        if gate_blocked:
+            _reason = "confirmation_blocked_" + "+".join(gate["reasons"])
+        return {"action": "WAIT", "reason": _reason, "confirmation": confirmation}
 
     # 4) لم يلمس السعر منطقة الدخول بعد إطلاقًا
     if setup.candles_waited >= effective_expiry_candles:
@@ -312,7 +316,7 @@ def evaluate_with_catchup(setup, df_15m, **kw) -> dict:
     result = None
     for ts in newer[:-1]:
         # نقيّم الشموع السابقة الفائتة واحدة تلو الأخرى مع تمرير **kw
-        result = evaluate_pending_setup(setup, df_15m.loc[:ts], **kw)
+        result = evaluate_pending_setup(setup, df_15m.loc[:ts])
         
         # 1. إذا تحقق شرط الدخول على شمعة قديمة، نتجاهله فوراً
         # لمنع الشراء المتأخر بسعر اليوم الحالي المرتفع
