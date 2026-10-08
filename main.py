@@ -34,7 +34,7 @@ import pandas as pd
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from dataclasses import dataclass, field
 from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot
-
+from trade_tracker import add_trade, check_active_trades, ensure_trades_schema
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
 # ================================================================
@@ -347,8 +347,21 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     continue
 
                 log.info(f"{symbol}: ✅ إشارة شراء — Score={signal['score']} ({signal['rating']})")
-                notifier.send_signal(signal)
+                msg_id = notifier.send_signal(signal)
                 state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
+                if msg_id is not None:   # لا نتتبع صفقة لم تصل فعليًا إلى القروب
+                    saved = add_trade({
+                        "symbol": symbol,
+                        "entry": signal["entry"], "sl": signal["sl"],
+                        "tp1": signal["tp1"], "tp2": signal["tp2"], "tp3": signal.get("tp3"),
+                        "message_id": msg_id,
+                        "start_candle_ts": str(df_15m.index[-1]),   # تُفحص الشموع الأحدث منها فقط
+                    })
+                    if not saved:
+                        notifier.send_text(
+                            notifier.state_chat_id,
+                            f"⚠️ {symbol}: لم تُحفظ الصفقة في Neon -- لن تصل تنبيهات TP/SL لهذه الإشارة.",
+                        )
 
         except ExchangeBackoffError:
             raise
@@ -474,6 +487,7 @@ def _log_regime_if_due(regime: dict, breadth: dict, cache: RuntimeCache) -> None
 def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     df_15m_cache: dict = {}
     cache.cycle_count += 1
+    check_active_trades(exchange, notifier)   # قبل أي return مبكر (مثل SHOCK) كي لا تتوقف التنبيهات
 
     # 0) Universe + Market Breadth -- يُحسبان الآن قبل BTC Regime (بدل بعده) لأن
     #    compute_btc_regime يحتاج breadth الحالي وbreadth الدورة السابقة لتفعيل
@@ -552,6 +566,7 @@ def main():
     state = StateStore(Config.STATE_FILE)
     cache = RuntimeCache()
     ensure_schema()
+    ensure_trades_schema()
   
     log.info("=" * 60)
     log.info("ICT Buy Algorithm Bot — بدء التشغيل")
