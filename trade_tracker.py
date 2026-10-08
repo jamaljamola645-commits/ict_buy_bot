@@ -1,3 +1,16 @@
+"""
+trade_tracker.py
+================
+تتبع الصفقات النشطة بعد إرسال الإشارة: تنبيهات TP1/TP2/TP3 والوقف كردود (Reply)
+على رسالة التوصية في Telegram. كل الحالة تُحفظ في Neon (بلا نسخة في الذاكرة):
+
+  - active_trades : الصفقات وحالة أهدافها. تستمر المتابعة حتى يتحقق آخر هدف أو
+                    يُضرب الوقف (أو يُغلق عند Breakeven بعد TP1).
+  - trade_alerts  : صندوق صادر (Outbox). كل حدث يُسجَّل PENDING في نفس معاملة
+                    تحديث الصفقة (ذرّيًا)، ثم يُرسَل؛ وإن فشل الإرسال يُعاد في
+                    الدورات التالية حتى ينجح (حد أقصى _MAX_ALERT_ATTEMPTS محاولة).
+"""
+
 from __future__ import annotations
 import logging
 import os
@@ -32,12 +45,27 @@ CREATE TABLE IF NOT EXISTS active_trades (
     closed_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_active_trades_status ON active_trades (status);
+
+CREATE TABLE IF NOT EXISTS trade_alerts (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    trade_id BIGINT NOT NULL,
+    symbol TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    level TEXT,
+    price DOUBLE PRECISION NOT NULL,
+    note TEXT,
+    breakeven BOOLEAN NOT NULL DEFAULT FALSE,
+    reply_to BIGINT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_trade_alerts_status ON trade_alerts (status);
 """
 
 _schema_ready = False
-_mem_trades: dict = {}
-_mem_seq = 0
 _UPDATABLE = {"tp1_hit", "tp2_hit", "tp3_hit", "last_candle_ts", "status", "closed_reason"}
+_MAX_ALERT_ATTEMPTS = 60   # ~60 دورة (≈ ساعة) ثم يُعلَّم FAILED ويُسجَّل خطأ
 
 
 def _db(fn):
@@ -55,68 +83,80 @@ def ensure_trades_schema() -> None:
     if _schema_ready:
         return
     if not _DATABASE_URL:
-        log.warning("⚠️ DATABASE_URL غير مضبوط -- الصفقات النشطة ستُحفظ في الذاكرة فقط (تضيع عند إعادة التشغيل).")
-        _schema_ready = True
+        log.error("❌ DATABASE_URL غير مضبوط -- تتبع الصفقات معطّل (لا يوجد بديل في الذاكرة).")
         return
     try:
         _db(lambda cur: cur.execute(_SCHEMA_SQL))
         _schema_ready = True
     except Exception as e:
-        log.warning(f"⚠️ تعذّر تهيئة جدول active_trades: {e}")
+        log.error(f"❌ تعذّر تهيئة جداول التتبع: {e}")
 
 
-def add_trade(t: dict) -> None:
-    global _mem_seq
+def add_trade(t: dict) -> bool:
+    """يحفظ الصفقة في Neon. يُرجع True عند النجاح، وإلا False."""
     ensure_trades_schema()
-    if _DATABASE_URL:
-        def _ins(cur):
-            cur.execute(
-                """INSERT INTO active_trades
-                       (symbol, entry, sl, tp1, tp2, tp3, message_id, start_candle_ts)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                (t["symbol"], t["entry"], t["sl"], t["tp1"], t["tp2"], t.get("tp3"),
-                 t.get("message_id"), t["start_candle_ts"]),
-            )
-        try:
-            _db(_ins)
-            return
-        except Exception as e:
-            log.warning(f"{t['symbol']}: فشل حفظ الصفقة في Neon ({e}) -- حفظ في الذاكرة كبديل.")
-    _mem_seq -= 1   # معرّفات سالبة = صفقات الذاكرة، لتمييزها عن معرّفات Neon
-    _mem_trades[_mem_seq] = {**t, "id": _mem_seq, "tp1_hit": False, "tp2_hit": False,
-                             "tp3_hit": False, "status": "OPEN", "last_candle_ts": None}
+    if not _DATABASE_URL:
+        return False
+
+    def _ins(cur):
+        cur.execute(
+            """INSERT INTO active_trades
+                   (symbol, entry, sl, tp1, tp2, tp3, message_id, start_candle_ts)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            (t["symbol"], t["entry"], t["sl"], t["tp1"], t["tp2"], t.get("tp3"),
+             t.get("message_id"), t["start_candle_ts"]),
+        )
+    try:
+        _db(_ins)
+        return True
+    except Exception as e:
+        log.error(f"{t['symbol']}: فشل حفظ الصفقة في Neon ({e})")
+        return False
 
 
 def open_trades() -> list:
     ensure_trades_schema()
-    rows: list = []
-    if _DATABASE_URL:
-        def _sel(cur):
-            cur.execute("SELECT * FROM active_trades WHERE status = 'OPEN' ORDER BY id")
-            return [dict(r) for r in cur.fetchall()]
-        try:
-            rows = _db(_sel)
-        except Exception as e:
-            log.warning(f"فشل قراءة الصفقات النشطة من Neon: {e}")
-    rows += [dict(t) for t in _mem_trades.values() if t["status"] == "OPEN"]
-    return rows
+    if not _DATABASE_URL:
+        return []
 
-
-def update_trade(trade_id: int, **fields) -> None:
-    fields = {k: v for k, v in fields.items() if k in _UPDATABLE}
-    if not fields:
-        return
-    if trade_id < 0:
-        _mem_trades.get(trade_id, {}).update(fields)
-        return
-    cols = ", ".join(f"{k} = %s" for k in fields)
-
-    def _upd(cur):
-        cur.execute(f"UPDATE active_trades SET {cols} WHERE id = %s", (*fields.values(), trade_id))
+    def _sel(cur):
+        cur.execute("SELECT * FROM active_trades WHERE status = 'OPEN' ORDER BY id")
+        return [dict(r) for r in cur.fetchall()]
     try:
-        _db(_upd)
+        return _db(_sel)
     except Exception as e:
-        log.warning(f"فشل تحديث الصفقة {trade_id}: {e}")
+        log.warning(f"فشل قراءة الصفقات النشطة من Neon: {e}")
+        return []
+
+
+def _apply(trade: dict, fields: dict, alerts: list | None = None) -> bool:
+    """
+    معاملة واحدة: تحديث الصفقة + إدراج تنبيهاتها PENDING. إمّا يُحفظ الكل أو لا شيء،
+    فلا يضيع تنبيه ولا يتكرر بسبب فشل جزئي. يُرجع True عند النجاح.
+    """
+    fields = {k: v for k, v in fields.items() if k in _UPDATABLE}
+    alerts = alerts or []
+    if not _DATABASE_URL or (not fields and not alerts):
+        return bool(_DATABASE_URL)
+
+    def _tx(cur):
+        if fields:
+            cols = ", ".join(f"{k} = %s" for k in fields)
+            cur.execute(f"UPDATE active_trades SET {cols} WHERE id = %s", (*fields.values(), trade["id"]))
+        for a in alerts:
+            cur.execute(
+                """INSERT INTO trade_alerts
+                       (trade_id, symbol, kind, level, price, note, breakeven, reply_to)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (trade["id"], trade["symbol"], a["kind"], a.get("level"), a["price"],
+                 a.get("note"), bool(a.get("breakeven")), trade.get("message_id")),
+            )
+    try:
+        _db(_tx)
+        return True
+    except Exception as e:
+        log.warning(f"{trade['symbol']}: فشل حفظ تحديث الصفقة في Neon ({e}) -- ستُعاد المعالجة في الدورة القادمة.")
+        return False
 
 
 def _to_utc(ts) -> pd.Timestamp:
@@ -133,10 +173,8 @@ def _closed_candles_after(df, after_ts):
     return df[closed & (idx > _to_utc(after_ts))]
 
 
-def _process_candles(t: dict, candles, notifier) -> None:
-    tid, symbol = t["id"], t["symbol"]
+def _process_candles(t: dict, candles) -> None:
     entry, sl = float(t["entry"]), float(t["sl"])
-    reply_to = t.get("message_id")
     be_mode = getattr(Config, "BREAKEVEN_MODE", "NONE") == "IMMEDIATE"
 
     levels = [("TP1", float(t["tp1"]), "tp1_hit"), ("TP2", float(t["tp2"]), "tp2_hit")]
@@ -149,48 +187,121 @@ def _process_candles(t: dict, candles, notifier) -> None:
         last_ts = str(ts)
         high, low = float(row["high"]), float(row["low"])
 
+        # الوقف الساري في بداية الشمعة: بعد TP1 ينتقل للدخول (BE) إن كان مفعّلًا.
+        # شمعة تلمس الوقف والهدف معًا: يُعتمد الوقف أولًا (الأحوط).
         be_active = be_mode and flags["tp1_hit"]
         stop = entry if be_active else sl
+        fields: dict = {}
+        alerts: list = []
+        new_flags = dict(flags)
+        finished = False
+
         if low <= stop:
-            update_trade(tid, status="CLOSED", closed_reason="BE" if be_active else "SL", last_candle_ts=last_ts)
-            notifier.send_sl_hit(symbol, stop, reply_to, breakeven=be_active)
-            return
+            fields.update(status="CLOSED", closed_reason="BE" if be_active else "SL")
+            alerts.append({"kind": "SL", "price": stop, "breakeven": be_active})
+            finished = True
+        else:
+            for lvl, price, key in levels:
+                if not new_flags[key] and high >= price:
+                    new_flags[key] = True
+                    fields[key] = True
+                    note = "انقل الوقف إلى سعر الدخول (Breakeven)" if (be_mode and lvl == "TP1") else None
+                    alerts.append({"kind": "TP", "level": lvl, "price": price, "note": note})
+            if new_flags[levels[-1][2]]:
+                fields.update(status="CLOSED", closed_reason="ALL_TARGETS")
+                finished = True
 
-        for lvl, price, key in levels:
-            if not flags[key] and high >= price:
-                flags[key] = True
-                update_trade(tid, **{key: True})
-                note = "انقل الوقف إلى سعر الدخول (Breakeven)" if (be_mode and lvl == "TP1") else ""
-                notifier.send_tp_hit(symbol, lvl, price, reply_to, note=note)
-
-        if flags[levels[-1][2]]:
-            update_trade(tid, status="CLOSED", closed_reason="ALL_TARGETS", last_candle_ts=last_ts)
+        if fields:
+            fields["last_candle_ts"] = last_ts
+            if not _apply(t, fields, alerts):
+                return   # لم يُحفظ شيء: تُعاد معالجة هذه الشمعة بالكامل في الدورة القادمة
+            flags = new_flags
+        if finished:
             return
 
     if last_ts is not None:
-        update_trade(tid, last_candle_ts=last_ts)
+        _apply(t, {"last_candle_ts": last_ts})
 
 
-def check_active_trades(exchange, notifier) -> None:
+def _scan_open_trades(exchange) -> None:
     trades = open_trades()
     if not trades:
         return
-    max_age_h = float(getattr(Config, "ACTIVE_TRADE_MAX_AGE_HOURS", 48))
-    limit = min(1000, int(max_age_h * 4) + 8)
+    bar = pd.Timedelta(minutes=Config.BAR_MINUTES_15M)
     for t in trades:
         symbol = t["symbol"]
         try:
-            age_h = (pd.Timestamp.now(tz="UTC") - _to_utc(t["start_candle_ts"])).total_seconds() / 3600.0
-            if age_h > max_age_h:
-                update_trade(t["id"], status="EXPIRED", closed_reason="max_age")
-                log.info(f"{symbol}: أُغلق تتبع الصفقة (تجاوزت {max_age_h:.0f} ساعة دون TP/SL)")
-                continue
-            df = exchange.fetch_ohlcv_df(symbol, "15m", limit=limit)
-            new = _closed_candles_after(df, t.get("last_candle_ts") or t["start_candle_ts"])
+            after_ts = t.get("last_candle_ts") or t["start_candle_ts"]
+            missing = int((pd.Timestamp.now(tz="UTC") - _to_utc(after_ts)) / bar) + 3
+            if missing > 1000:
+                log.warning(f"{symbol}: فجوة {missing} شمعة تتجاوز حد Binance (1000) -- قد تفوت شموع قديمة.")
+            df = exchange.fetch_ohlcv_df(symbol, "15m", limit=min(1000, max(5, missing)))
+            new = _closed_candles_after(df, after_ts)
             if new.empty:
                 continue
-            _process_candles(t, new, notifier)
+            _process_candles(t, new)
         except ExchangeBackoffError:
             raise
         except Exception as e:
             log.warning(f"{symbol}: خطأ أثناء تتبع الصفقة ({e})")
+
+
+def _set_alert(alert_id: int, status: str, attempts: int | None = None) -> None:
+    def _upd(cur):
+        if attempts is None:
+            cur.execute("UPDATE trade_alerts SET status = %s WHERE id = %s", (status, alert_id))
+        else:
+            cur.execute("UPDATE trade_alerts SET status = %s, attempts = %s WHERE id = %s",
+                        (status, attempts, alert_id))
+    try:
+        _db(_upd)
+    except Exception as e:
+        log.warning(f"فشل تحديث حالة التنبيه {alert_id}: {e}")
+
+
+def flush_pending_alerts(notifier) -> None:
+    """
+    يرسل كل التنبيهات PENDING بالترتيب. عند فشل الإرسال يبقى التنبيه PENDING ويُعاد
+    في الدورة التالية، ولا يُرسَل أي تنبيه لاحق لنفس الصفقة قبله (حفاظًا على الترتيب).
+    ضمان "مرة واحدة على الأقل": إن نجح الإرسال وفشل تعليمه SENT فقد يتكرر نادرًا.
+    """
+    ensure_trades_schema()
+    if not _DATABASE_URL:
+        return
+
+    def _sel(cur):
+        cur.execute("SELECT * FROM trade_alerts WHERE status = 'PENDING' ORDER BY id")
+        return [dict(r) for r in cur.fetchall()]
+    try:
+        rows = _db(_sel)
+    except Exception as e:
+        log.warning(f"فشل قراءة التنبيهات المعلّقة: {e}")
+        return
+
+    blocked: set = set()
+    for a in rows:
+        if a["trade_id"] in blocked:
+            continue
+        if a["kind"] == "TP":
+            ok = notifier.send_tp_hit(a["symbol"], a["level"], a["price"], a["reply_to"], note=a["note"] or "")
+        else:
+            ok = notifier.send_sl_hit(a["symbol"], a["price"], a["reply_to"], breakeven=bool(a["breakeven"]))
+        if ok:
+            _set_alert(a["id"], "SENT")
+            continue
+        attempts = int(a["attempts"]) + 1
+        if attempts >= _MAX_ALERT_ATTEMPTS:
+            _set_alert(a["id"], "FAILED", attempts)
+            log.error(f"{a['symbol']}: تعذّر إرسال تنبيه {a['level'] or a['kind']} بعد {attempts} محاولة -- أُسقط.")
+        else:
+            _set_alert(a["id"], "PENDING", attempts)
+            blocked.add(a["trade_id"])
+            log.warning(f"{a['symbol']}: فشل إرسال تنبيه {a['level'] or a['kind']} (محاولة {attempts}) -- سيُعاد.")
+
+
+def check_active_trades(exchange, notifier) -> None:
+    """يتابع الصفقات المفتوحة، ثم يرسل التنبيهات المعلّقة (دائمًا، حتى لو لا توجد صفقات مفتوحة)."""
+    try:
+        _scan_open_trades(exchange)
+    finally:
+        flush_pending_alerts(notifier)
