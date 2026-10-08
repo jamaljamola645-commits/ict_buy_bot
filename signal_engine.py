@@ -18,7 +18,11 @@ from indicators import atr
 from liquidity_sweep import iter_liquidity_sweeps
 from displacement import find_displacement
 from entry_zones import find_entry_zone
-from risk_engine import find_opposing_liquidity, compute_net_rr, compute_expected_value, compute_fib_targets
+from risk_engine import (
+    find_opposing_liquidity, compute_fib_targets,
+    compute_blended_net_rr, compute_cost_r,
+    compute_trade_ev, estimate_win_probability,
+)
 from scoring import (
     compute_quality_score,
     score_market_regime,
@@ -95,7 +99,7 @@ def check_hard_gates(
         "valid_liquidity_sweep": isinstance(sweep, dict) and bool(sweep),
         "valid_displacement": isinstance(displacement, dict) and bool(displacement),
         "fresh_entry_zone": isinstance(zone, dict) and bool(zone.get("fresh")),
-        "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_NET_RR),
+        "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_BLENDED_NET_RR),
     }
     return {"passed": all(gates.values()), "gates": gates}
 
@@ -165,21 +169,21 @@ def build_signal(
             tp2 = entry + Config.TP2_FALLBACK_R * risk
             tp2_source = "r_multiple_fallback"
       
-    net_rr = compute_net_rr(
-        entry=entry,
-        sl=sl,
-        tp=tp2,
-        spread_pct=asset_quality.get("spread_pct", 0.0),
-        execution_impact_pct=asset_quality.get("impact_pct", 0.0),
+    tp1 = fib_targets["tp1"] if fib_targets else entry + Config.TP1_R_MULTIPLE * risk
+    tp1_close_pct = Config.TP1_CLOSE_PCT_FIB if fib_targets else Config.TP1_CLOSE_PCT
+    spread_pct = asset_quality.get("spread_pct", 0.0)
+    impact_pct = asset_quality.get("impact_pct", 0.0)
+
+    net_rr = compute_blended_net_rr(
+        entry=entry, sl=sl, tp1=tp1, tp2=tp2,
+        spread_pct=spread_pct, execution_impact_pct=impact_pct,
+        tp1_close_pct=tp1_close_pct,   # صريحة: لا نعتمد على الافتراضي لأن fib_targets قد تكون None
     )
+    cost_r = compute_cost_r(entry, sl, spread_pct, impact_pct)
 
     hard = check_hard_gates(regime, htf_bias, asset_quality, sweep, displacement, zone, net_rr)
     if not hard["passed"]:
         return {"rejected": True, "reason": "hard_gate_failed", "hard_gates": hard, "net_rr": net_rr}
-
-    ev = compute_expected_value()
-    if Config.REQUIRE_POSITIVE_EV and ev <= 0:
-        return {"rejected": True, "reason": "non_positive_expected_value", "ev": ev}
 
     components = {
         "market_regime": score_market_regime(regime, breadth),
@@ -202,6 +206,10 @@ def build_signal(
         ),
     }
     score = compute_quality_score(components)
+    ev = compute_trade_ev(score["total"], net_rr, cost_r)
+    p_win_est = estimate_win_probability(score["total"])
+    if Config.REQUIRE_POSITIVE_EV and ev <= 0:
+        return {"rejected": True, "reason": "non_positive_expected_value", "ev": ev, "score": score, "net_rr": net_rr}
 
     # بوابة جودة عند breadth متوسط (40-55%): تُقبَل فقط إشارات STRONG/PREMIUM.
     # هذا هو التطبيق الفعلي لسياسة "بين 40 و55: يسمح فقط بأعلى جودة setups"
@@ -215,7 +223,6 @@ def build_signal(
     if score["total"] < Config.SCORE_INVALID_MAX:
         return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr}
 
-    tp1 = fib_targets["tp1"] if fib_targets else entry + Config.TP1_R_MULTIPLE * risk
 
     return {
         "rejected": False,
@@ -223,11 +230,13 @@ def build_signal(
         "entry": entry,
         "sl": sl,
         "tp1": tp1,
-        "tp1_close_pct": Config.TP1_CLOSE_PCT_FIB if fib_targets else Config.TP1_CLOSE_PCT,
+        "tp1_close_pct": tp1_close_pct,
         "tp3": fib_targets["tp3"] if fib_targets else None,
         "tp2": tp2,
         "net_rr": net_rr,
         "ev": ev,
+        "p_win_est": p_win_est,
+        "cost_r": cost_r,
         "score": score["total"],
         "rating": score["rating"],
         "score_breakdown": score["breakdown"],
