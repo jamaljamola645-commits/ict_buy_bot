@@ -126,7 +126,7 @@ class Config:
     #   3) OTE (Optimal Trade Entry)  -- نطاق فيبوناتشي 61.8%-79%، fallback هندسي
     #      أخير لا يعتمد على تشكّل فجوة سعرية أو Order Block، فيُغطي حالات
     #      Sweep+Displacement صحيحة كانت ستُفقَد سابقًا لعدم وجود FVG.
-    FVG_MIN_HEIGHT_ATR = 0.25   # فرضية مبدئية: جرّب 0.2 إلى 0.3
+    FVG_MIN_HEIGHT_ATR = 0.45
     ENTRY_ZONE_RATIO = 0.50     # نسبة الدخول داخل المنطقة المُختارة (FVG/OB)، 50% افتراضيًا
     OB_LOOKBACK = 5                   # أقصى عدد شموع للبحث للخلف عن آخر شمعة هابطة قبل الـdisplacement
     OTE_FIB_DEEP = 0.79               # الحد الأدنى لمنطقة الـOTE (79% ارتداد)
@@ -142,7 +142,7 @@ class Config:
     SETUP_EXPIRY_CANDLES = 12         # 6-8 شموع بدون retracement -> expired
     CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
     CANCEL_ON_SWEEP_LOW_INVALIDATED = True
-    ZONE_TOUCH_RATIO = 0.85           # 1.0 = أي لمس للمنطقة، 0.5 = الوصول للمنتصف (القديم)
+    ZONE_TOUCH_RATIO = 0.50           # 1.0 = أي لمس للمنطقة، 0.5 = الوصول للمنتصف (القديم)
     CANCEL_ZONE_BUFFER_ATR = 0.15    # هامش تسامح للإغلاق تحت الحد السفلي
     CANCEL_ON_SL_WICK_BREACH = True  # إلغاء إن لمس ذيل أي شمعة مستوى الستوب
     FVG_MIN_HEIGHT_PCT = 0.70  # الحد الأدنى لارتفاع الفجوة كنسبة مئوية (مثلاً 0.83%)
