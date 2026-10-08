@@ -14,6 +14,20 @@ import os
 import time
 from dataclasses import dataclass, asdict, field
 
+import logging
+import psycopg2
+from psycopg2.extras import Json
+
+log = logging.getLogger("ICT-Buy-Bot.state_store")
+_DATABASE_URL = os.getenv("DATABASE_URL", "")
+_STATE_KEY = "main"
+_STATE_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS bot_state (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+"""
 
 @dataclass
 class PendingSetup:
@@ -64,23 +78,48 @@ class PendingSetup:
 
 class StateStore:
     def __init__(self, path: str = "bot_state.json"):
-        self.path = path
+        self.path = path   # يُبقى للتوافق فقط -- الحالة تُحفظ الآن في Neon
         self.data = self._load()
+        self._last_saved = self._dump()
+
+    def _dump(self) -> str:
+        return json.dumps(self.data, default=str, sort_keys=True)
 
     def _load(self) -> dict:
-        if os.path.exists(self.path):
-            try:
-                with open(self.path, "r") as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, OSError):
-                pass
-        return {"pending_setups": {}, "sent_signals": {}}
+        # عمدًا بلا try/except: إن تعذّرت القراءة يتوقف البوت بدل أن يبدأ بحالة فارغة
+        # ثم يكتبها فوق الحالة الحقيقية في Neon (Render سيعيد تشغيله ويُعيد المحاولة).
+        conn = psycopg2.connect(_DATABASE_URL, connect_timeout=10)
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(_STATE_SCHEMA_SQL)
+                    cur.execute("SELECT value FROM bot_state WHERE key = %s", (_STATE_KEY,))
+                    row = cur.fetchone()
+        finally:
+            conn.close()
+        return row[0] if row else {"pending_setups": {}, "sent_signals": {}}
 
     def save(self) -> None:
-        tmp_path = self.path + ".tmp"
-        with open(tmp_path, "w") as f:
-            json.dump(self.data, f, indent=2)
-        os.replace(tmp_path, self.path)
+        payload = self._dump()
+        if payload == self._last_saved:
+            return   # لا تغيير فعلي: نتجنب اتصالًا وكتابة غير لازمين
+        try:
+            conn = psycopg2.connect(_DATABASE_URL, connect_timeout=10)
+            try:
+                with conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """INSERT INTO bot_state (key, value, updated_at)
+                               VALUES (%s, %s, now())
+                               ON CONFLICT (key) DO UPDATE
+                               SET value = EXCLUDED.value, updated_at = now()""",
+                            (_STATE_KEY, Json(self.data, dumps=lambda o: json.dumps(o, default=str))),
+                        )
+            finally:
+                conn.close()
+            self._last_saved = payload
+        except Exception as e:
+            log.warning(f"⚠️ فشل حفظ الحالة في Neon: {e}")
 
     # ---- Pending setups ----
     def add_pending_setup(self, setup: PendingSetup) -> None:
