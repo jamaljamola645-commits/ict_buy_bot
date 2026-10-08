@@ -213,7 +213,8 @@ class Config:
     OPPOSING_LIQUIDITY_LOOKBACK = 80   # عدد الشموع (4H) للبحث عن أقرب مقاومة/سيولة معاكسة
     TAKER_FEE_PCT = 0.10               # % لكل جهة (رسوم Binance الافتراضية بدون خصومات)
     ESTIMATED_SLIPPAGE_PCT = 0.05      # % تقديري إضافي بخلاف الـspread/impact المحسوبين فعليًا
-    MIN_NET_RR = 1.8
+    MIN_NET_RR = 1.25
+    MIN_BLENDED_NET_RR = 1.5   # عتبة الـRR المرجّح (Blended)، أقل من MIN_NET_RR لأنه يشمل TP1 -- يُعاير بالـbacktest
     OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
     TP2_MIN_R = 2.0              # أقرب قمة بنيوية تعطي على الأقل 2R إجمالي
     TP2_FALLBACK_R = 2.5         # إن لم توجد قمة مناسبة: الهدف = الدخول + 2.5R
@@ -232,8 +233,13 @@ class Config:
     # ------------------------------------------------------------------
     HIST_WIN_PROBABILITY = 0.42
     HIST_AVG_WIN_R = 2.0
+    EV_USE_SCORE_PWIN = True   # False = الرجوع لـHIST_WIN_PROBABILITY الثابت
+    PWIN_BASE = 0.42           # احتمال الفوز عند Score=50 (مطابق للتاريخي الحالي)
+    PWIN_DELTA = 0.30          # الزيادة عند Score=100 (Score=85 -> ~0.525)
+    PWIN_MIN = 0.30
+    PWIN_MAX = 0.65            # initial hypothesis -- يجب معايرتها بالـbacktest
     HIST_AVG_LOSS_R = 1.0
-    REQUIRE_POSITIVE_EV = True
+    REQUIRE_POSITIVE_EV = False
 
     # ------------------------------------------------------------------
     # 13) Trade Management
