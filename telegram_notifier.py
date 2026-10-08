@@ -60,6 +60,10 @@ class TelegramNotifier:
         return self.send_text(self.signal_chat_id, self._format_signal(signal))
 
     @staticmethod
+    def _fmt(v, spec: str = ".2f", na: str = "N/A") -> str:
+        """تنسيق آمن: لا ينهار إذا كانت القيمة None أو NaN."""
+        return format(v, spec) if isinstance(v, (int, float)) and v == v else na
+        
     def _format_signal(s: dict) -> str:
         rating_emoji = {
             "PREMIUM": "🟣",
@@ -71,7 +75,11 @@ class TelegramNotifier:
         # صفقات OTE: TP1 = قمة الموجة، وهناك TP3. غير ذلك يبقى الشكل القديم.
         fib = s.get("tp2_source") == "fib_extension"
         tp1_lbl = "قمة الموجة، حد أدنى 1R" if fib else "1R"
-        tp2_lbl = "امتداد -0.27، حد أدنى 2R" if fib else "أقرب سيولة معاكسة"
+        tp2_lbl = {
+            "fib_extension": "امتداد -0.27، حد أدنى 2R",
+            "structure": "أقرب سيولة معاكسة 4H",
+            "r_multiple_fallback": "بديل بمضاعف R (لا توجد سيولة بنيوية)",
+        }.get(s.get("tp2_source"), "غير محدد")
         tp3_line = f"TP3 (امتداد -0.62): {s['tp3']:.6f}\n" if s.get("tp3") else ""
         zone_entry_line = f"Zone entry: {s['setup_entry_price']:.6f}\n" if s.get("setup_entry_price") else ""
         trigger_line = f"Trigger: {s.get('confirmation_method') or 'N/A'}\n"
@@ -85,12 +93,14 @@ class TelegramNotifier:
             f"TP1 ({tp1_lbl}, إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
             f"TP2 ({tp2_lbl}): {s['tp2']:.6f}\n"
             f"{tp3_line}\n"
-            f"Net RR: {s['net_rr']:.2f}\n"
-            f"Expected Value: {s['ev']:.3f}R\n\n"
+            f"Blended Net RR (بعد التكاليف): {TelegramNotifier._fmt(s.get('net_rr'))}\n"
+            f"EV تقديري (للمعلومة فقط، غير مُعاير): {TelegramNotifier._fmt(s.get('ev'), '+.3f')}R"
+            f" | P(win)≈{TelegramNotifier._fmt(s.get('p_win_est'), '.0%')}"
+            f" | التكلفة≈{TelegramNotifier._fmt(s.get('cost_r'))}R\n\n"
             f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
-            f"Sweep penetration: {s['sweep_penetration_atr']:.2f} ATR\n"
-            f"Displacement body: {s['displacement_body_atr']:.2f} ATR\n"
-            f"RVOL: {s['rvol'] if s['rvol'] is not None else 'N/A'}\n"
+            f"Sweep penetration: {TelegramNotifier._fmt(s.get('sweep_penetration_atr'))} ATR\n"
+            f"Displacement body: {TelegramNotifier._fmt(s.get('displacement_body_atr'))} ATR\n"
+            f"RVOL: {TelegramNotifier._fmt(s.get('rvol'))}\n"
             f"BTC Regime: {s['btc_regime_status']} | Market Breadth: {s['breadth_pct']:.1f}%\n\n"
             f"⚠️ إشارة بحثية آلية وفق مواصفات استراتيجية غير مُثبتة الربحية بعد "
             f"(تتطلب Backtest/Walk-Forward قبل التداول الحقيقي)."
