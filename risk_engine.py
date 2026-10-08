@@ -66,7 +66,13 @@ def find_opposing_liquidity(df_htf, entry_price: float, atr_htf, lookback: int |
         return None
     return min(candidates)
 
-
+def _total_cost_pct(spread_pct, execution_impact_pct, fee_pct=None, extra_slippage_pct=None) -> float:
+    fee_pct = Config.TAKER_FEE_PCT if fee_pct is None else fee_pct
+    extra_slippage_pct = (
+        Config.ESTIMATED_SLIPPAGE_PCT if extra_slippage_pct is None else extra_slippage_pct
+    )
+    return (2 * fee_pct) + max(spread_pct, 0) + max(execution_impact_pct, 0) + extra_slippage_pct
+    
 def compute_net_rr(
     entry: float,
     sl: float,
@@ -90,12 +96,32 @@ def compute_net_rr(
     if risk <= 0:
         return None
 
-    total_cost_pct = (2 * fee_pct) + max(spread_pct, 0) + max(execution_impact_pct, 0) + extra_slippage_pct
+    total_cost_pct = _total_cost_pct(spread_pct, execution_impact_pct, fee_pct, extra_slippage_pct)
     cost_amount = entry * (total_cost_pct / 100.0)
     net_reward = reward - cost_amount
     return net_reward / risk
 
+def compute_blended_net_rr(
+    entry: float, sl: float, tp1: float, tp2: float,
+    spread_pct: float, execution_impact_pct: float,
+    tp1_close_pct: float | None = None,
+    fee_pct: float | None = None, extra_slippage_pct: float | None = None,
+) -> float | None:
+    """Net RR على هدف مرجّح: w1 عند TP1 و(1-w1) عند TP2. التكلفة تُخصم مرة واحدة فقط."""
+    if tp1_close_pct is None:
+        tp1_close_pct = Config.TP1_CLOSE_PCT_FIB if getattr(Config, "USE_FIB_TARGETS", False) else Config.TP1_CLOSE_PCT
+    w1 = max(0.0, min(100.0, tp1_close_pct)) / 100.0
+    blended_tp = entry + w1 * (tp1 - entry) + (1.0 - w1) * (tp2 - entry)
+    return compute_net_rr(entry, sl, blended_tp, spread_pct, execution_impact_pct, fee_pct, extra_slippage_pct)
 
+
+def compute_cost_r(entry, sl, spread_pct, execution_impact_pct, fee_pct=None, extra_slippage_pct=None) -> float | None:
+    """التكلفة الكلية بوحدة R (= cost_amount / risk)."""
+    risk = entry - sl
+    if risk <= 0:
+        return None
+    return entry * (_total_cost_pct(spread_pct, execution_impact_pct, fee_pct, extra_slippage_pct) / 100.0) / risk
+    
 def compute_expected_value(
     win_prob: float | None = None,
     avg_win_r: float | None = None,
@@ -110,3 +136,16 @@ def compute_expected_value(
     avg_win_r = Config.HIST_AVG_WIN_R if avg_win_r is None else avg_win_r
     avg_loss_r = Config.HIST_AVG_LOSS_R if avg_loss_r is None else avg_loss_r
     return win_prob * avg_win_r - (1 - win_prob) * avg_loss_r - cost_r
+
+def estimate_win_probability(score: float) -> float:
+    p = Config.PWIN_BASE + ((score - 50.0) / 100.0) * Config.PWIN_DELTA
+    return max(Config.PWIN_MIN, min(Config.PWIN_MAX, p))
+
+
+def compute_trade_ev(score: float, net_rr: float, cost_r: float) -> float:
+    """
+    EV = P*NetRR - (1-P)*(1+cost_r). الربح صافٍ أصلًا، والتكلفة تُضاف للخسارة،
+    فلا تُخصم مرتين. تُعيد استخدام compute_expected_value بدون تعديلها.
+    """
+    p = estimate_win_probability(score) if Config.EV_USE_SCORE_PWIN else None
+    return compute_expected_value(win_prob=p, avg_win_r=net_rr, avg_loss_r=1.0 + cost_r, cost_r=0.0)
