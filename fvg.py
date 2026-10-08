@@ -6,6 +6,7 @@ fvg.py
 
 from __future__ import annotations
 from config import Config
+import logging
 
 
 def has_bullish_imbalance(df_15m, displacement_idx: int, atr_val: float | None = None) -> bool:
@@ -47,6 +48,9 @@ def find_fresh_fvg(df_15m, displacement_idx: int, atr_val: float | None = None) 
 
     fvg_height_pct = ((fvg_high - fvg_low) / fvg_low) * 100
     if fvg_height_pct < Config.FVG_MIN_HEIGHT_PCT:
+        logging.getLogger("ICT-Buy-Bot.fvg").debug(
+            f"FVG rejected: height {fvg_height_pct:.3f}% < {Config.FVG_MIN_HEIGHT_PCT}%"
+        )
         return None
 
     fvg_mid = fvg_low + 0.5 * (fvg_high - fvg_low)
