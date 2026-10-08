@@ -35,30 +35,50 @@ class TelegramNotifier:
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
-    def send_text(self, chat_id: str, text: str) -> bool:
-        """إرسال رسالة إلى معرف محدد."""
+    def _send(self, chat_id: str, text: str, reply_to_message_id: Optional[int] = None) -> Optional[int]:
+        """يرسل رسالة ويُرجع message_id، أو None عند الفشل/التعطيل."""
         if not self.bot_token or not chat_id:
             log.warning("Telegram غير مُهيأ (توكن أو معرف مفقود) -- تم تجاوز الإرسال.")
             log.info(f"[Telegram-disabled] {text}")
-            return False
+            return None
+        payload = {"chat_id": chat_id, "text": text}
+        if reply_to_message_id:
+            payload["reply_to_message_id"] = reply_to_message_id
+            payload["allow_sending_without_reply"] = True   # يُرسَل حتى لو حُذفت رسالة التوصية
         try:
-            resp = requests.post(
-                self.api_url,
-                data={"chat_id": chat_id, "text": text},
-                timeout=10,
-            )
+            resp = requests.post(self.api_url, data=payload, timeout=10)
             resp.raise_for_status()
-            return True
+            return resp.json().get("result", {}).get("message_id")
         except Exception as e:
             log.error(f"فشل إرسال رسالة Telegram: {e}")
-            return False
+            return None
 
+    def send_text(self, chat_id: str, text: str) -> bool:
+        """إرسال رسالة إلى معرف محدد."""
+        return self._send(chat_id, text) is not None
+        
     # ------------------------------------------------------------------
     # 🟢 إشارة شراء نهائية مقبولة (ترسل إلى قروب الإشارات)
     # ------------------------------------------------------------------
-    def send_signal(self, signal: dict) -> bool:
-        return self.send_text(self.signal_chat_id, self._format_signal(signal))
+    def send_signal(self, signal: dict) -> Optional[int]:
+        """يُرجع message_id لرسالة التوصية (لاستخدامه كـ reply لاحقًا)."""
+        return self._send(self.signal_chat_id, self._format_signal(signal))
 
+    def send_tp_hit(self, symbol: str, tp_level: str, tp_price: float,
+                    reply_to_id: Optional[int], note: str = "") -> bool:
+        text = f"🎯 {symbol}: تحقق {tp_level}\nالسعر: {tp_price:.6f}"
+        if note:
+            text += f"\n{note}"
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+
+    def send_sl_hit(self, symbol: str, sl_price: float,
+                    reply_to_id: Optional[int], breakeven: bool = False) -> bool:
+        if breakeven:
+            text = f"⚪ {symbol}: أُغلقت الصفقة عند سعر الدخول (Breakeven) بعد تحقق TP1\nالسعر: {sl_price:.6f}"
+        else:
+            text = f"🛑 {symbol}: ضُرب وقف الخسارة\nالسعر: {sl_price:.6f}"
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+                        
     @staticmethod
     def _fmt(v, spec: str = ".2f", na: str = "N/A") -> str:
         """تنسيق آمن: لا ينهار إذا كانت القيمة None أو NaN."""
