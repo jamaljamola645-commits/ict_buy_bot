@@ -63,6 +63,7 @@ class Config:
     BREADTH_EMA_PERIOD = 200          # % من الأصول فوق EMA200 على 4H
     BREADTH_STRONG_MIN = 55.0         # Breadth >= 55% -> سوق قوي
     BREADTH_WEAK_MIN = 40.0           # Breadth < 40% -> سوق ضعيف (لا تداول)
+    ALLOW_HIGH_RISK_MACRO_SIGNALS = False
     ALLOW_RECOVERY_MODE = True          # وضع التعافي: يرفع حجب اتجاه BTC البطيء بعد تصحيح حاد إذا استقر السوق
     RECOVERY_MIN_BREADTH_PCT = 55.0     # حد أدنى لاتساع السوق في وضع التعافي
     RECOVERY_BREADTH_REBOUND_PP = 10.0  # ارتداد الـBreadth (نقطة مئوية) عن أدنى قيمة خلال النافذة -- فرضية من سجل 48 ساعة
