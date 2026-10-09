@@ -77,7 +77,19 @@ def scan_symbol_for_new_setup(df_15m, df_1h=None, skip_fn=None) -> dict | None:
         }
     return None
 
-
+def compute_macro_warnings(regime: dict, breadth: dict) -> list[str]:
+    """أسباب خطورة بيئة السوق العامة (رموز يترجمها telegram_notifier)."""
+    warnings = []
+    if regime.get("shock", True):   # الغياب = افتراض الأسوأ، كما في البوابة القديمة
+        warnings.append("btc_shock")
+    if not regime.get("trend_ok"):
+        warnings.append("btc_trend_not_ok")
+    if not regime.get("vol_regime_ok"):
+        warnings.append("btc_volatility_not_ok")
+    if breadth.get("breadth_pct", 0.0) < Config.BREADTH_WEAK_MIN:
+        warnings.append("breadth_weak")
+    return warnings
+  
 def check_hard_gates(
     regime: dict,
     htf_bias: dict,
@@ -93,7 +105,8 @@ def check_hard_gates(
 
     gates = {
         "no_btc_shock": not regime.get("shock", True),
-        "market_regime_acceptable": bool(regime.get("trend_ok")) and bool(regime.get("vol_regime_ok")),
+        "market_regime_acceptable": (bool(regime.get("trend_ok")) or bool(regime.get("recovery_mode")))
+                                    and bool(regime.get("vol_regime_ok")),
         "asset_liquid_enough": bool(asset_quality.get("passed")),
         "htf_bullish_structure": bool(htf_bias.get("trend_ok")),
         "valid_liquidity_sweep": isinstance(sweep, dict) and bool(sweep),
@@ -101,8 +114,16 @@ def check_hard_gates(
         "fresh_entry_zone": isinstance(zone, dict) and bool(zone.get("fresh")),
         "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_BLENDED_NET_RR),
     }
-    return {"passed": all(gates.values()), "gates": gates}
-
+    # بوابتا بيئة السوق تُسقطان الإشارة فقط إن كان ALLOW_HIGH_RISK_MACRO_SIGNALS=False؛
+    # وإلا تتحولان إلى تحذير HIGH RISK (compute_macro_warnings) ولا تؤثران على القبول.
+    macro_keys = {"no_btc_shock", "market_regime_acceptable"}
+    allow_macro = getattr(Config, "ALLOW_HIGH_RISK_MACRO_SIGNALS", False)
+    required = {k: v for k, v in gates.items() if not (allow_macro and k in macro_keys)}
+    return {
+        "passed": all(required.values()),
+        "gates": gates,
+        "failed": [k for k, v in required.items() if not v],
+    }
 
 def build_signal(
     symbol: str,
@@ -184,7 +205,8 @@ def build_signal(
     hard = check_hard_gates(regime, htf_bias, asset_quality, sweep, displacement, zone, net_rr)
     if not hard["passed"]:
         return {"rejected": True, "reason": "hard_gate_failed", "hard_gates": hard, "net_rr": net_rr}
-
+    macro_warnings = compute_macro_warnings(regime, breadth)   
+      
     components = {
         "market_regime": score_market_regime(regime, breadth),
         "htf_trend": score_htf_trend(htf_bias),
@@ -216,10 +238,10 @@ def build_signal(
     # الموصوفة في تعليق config.py -- كانت محسوبة كمتغير high_quality_only في
     # main.py دون أي استخدام فعلي في أي قرار قبل هذا التعديل.
     breadth_pct = breadth.get("breadth_pct", 0.0)
-    medium_breadth = Config.BREADTH_WEAK_MIN <= breadth_pct < Config.BREADTH_STRONG_MIN
+    medium_breadth = breadth_pct < Config.BREADTH_STRONG_MIN   # متوسط أو ضعيف: يتطلب Score >= BREADTH_MEDIUM_MIN_SCORE
     if medium_breadth and score["total"] < Config.BREADTH_MEDIUM_MIN_SCORE:
         return {"rejected": True, "reason": "breadth_medium_requires_strong_setup", "score": score, "net_rr": net_rr}
-
+   
     if score["total"] < Config.SCORE_INVALID_MAX:
         return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr}
 
@@ -246,10 +268,14 @@ def build_signal(
         "entry_zone_type": zone.get("type", "FVG"),
         "btc_regime_status": (
             "SHOCK" if regime.get("shock")
-            else ("OK" if regime.get("trend_ok") and regime.get("vol_regime_ok") else "NOT_ACCEPTABLE")
+            else ("RECOVERY" if regime.get("recovery_mode")
+                  else ("OK" if regime.get("trend_ok") and regime.get("vol_regime_ok") else "NOT_ACCEPTABLE"))
         ),
         "breadth_pct": breadth.get("breadth_pct", 0.0),
         "hard_gates": hard,
+        "is_high_risk": bool(macro_warnings),
+        "is_recovery": bool(regime.get("recovery_mode")),
+        "macro_warnings": macro_warnings,
         "tp2_source": tp2_source,
         "confirmation_method": confirmation.get("method"),
 
