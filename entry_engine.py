@@ -109,13 +109,13 @@ def _clear_zone_broken(setup) -> None:
 
 def _zone_break_grace_active(setup) -> bool:
     """
-    السماح بإغلاق تحت المنطقة دون إلغاء ما دمنا داخل نافذة الاستعادة الكاملة
-    (ZONE_BREAK_WINDOW_CANDLES = 12)، سواء كان الـsetup في الانتظار العادي
-    أو في SECONDARY_WATCH.
+    السماح بإغلاق تحت المنطقة دون إلغاء: فقط داخل نافذة الارتداد الأصلية
+    (SETUP_EXPIRY_CANDLES) وليس أثناء المراقبة الثانوية.
     """
     return bool(
         _cfg("ZONE_BREAK_GRACE_ENABLED", True)
-        and setup.candles_waited < _cfg("ZONE_BREAK_WINDOW_CANDLES", 12)
+        and setup.status != "SECONDARY_WATCH"
+        and setup.candles_waited <= setup.expires_after_candles   # الشمعة الـ12 نفسها ضمن النافذة
     )
 
 
@@ -500,14 +500,9 @@ def evaluate_pending_setup(
                 "confirmation": confirmation,
             }
 
-        _break_window = _cfg("ZONE_BREAK_WINDOW_CANDLES", 12)
-        if _is_zone_broken(setup):
-            _expiry_reached = setup.candles_waited >= _break_window
-        else:
-            _expiry_reached = setup.candles_waited >= effective_expiry_candles
-
-        if _expiry_reached:
-            # انتهت النافذة والمنطقة ما زالت مخترقة ولم تُستعد -> إلغاء نهائي
+        if setup.candles_waited >= effective_expiry_candles:
+            # انتهت نافذة الارتداد والمنطقة ما زالت مخترقة ولم تُستعد -> إلغاء نهائي
+            # (بدون مراقبة ثانوية)
             if _is_zone_broken(setup):
                 return {"action": "EXPIRE", "reason": "zone_broken_no_reclaim_in_window", "confirmation": confirmation}
             if Config.SECONDARY_WATCH_ENABLED and setup.status != "SECONDARY_WATCH":
