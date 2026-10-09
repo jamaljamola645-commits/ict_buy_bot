@@ -35,7 +35,8 @@ def _check_downside_shock_displacement(btc_1h: pd.DataFrame, atr14: pd.Series) -
 
 
 def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
-                        prior_breadth_pct: float | None = None) -> dict:
+                        prior_breadth_pct: float | None = None,
+                        breadth_min_recent: float | None = None) -> dict:
     """
     btc_1h: OHLCV على فريم 1H لعملة BTC/USDT (يفضل >= 400 شمعة لدعم EMA200 + نافذة التقلب).
     breadth_pct / prior_breadth_pct: اختياريان، لتفعيل شرط "تدهور الـbreadth" ضمن شروط الصدمة.
@@ -127,7 +128,18 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
             shock_reasons.append("downside_displacement_with_breadth_deterioration")
 
     shock = len(shock_reasons) > 0
-
+    # --- Recovery mode: استقرار بعد تصحيح حاد (الاتجاه البطيء لم يتحول بعد) ---
+    breadth_rebound = None
+    recovery_mode = False
+    if breadth_pct is not None and breadth_min_recent is not None:
+        breadth_rebound = breadth_pct - breadth_min_recent
+        recovery_mode = bool(
+            getattr(Config, "ALLOW_RECOVERY_MODE", False)
+            and (not trend_ok) and (not shock) and vol_regime_ok and rsi_ok
+            and breadth_pct >= Config.RECOVERY_MIN_BREADTH_PCT
+            and breadth_rebound >= Config.RECOVERY_BREADTH_REBOUND_PP
+        )
+      
     return {
         "trend_ok": trend_ok,
         "trend_fail_reasons": trend_fail_reasons,
@@ -140,5 +152,7 @@ def compute_btc_regime(btc_1h: pd.DataFrame, breadth_pct: float | None = None,
         "rsi": rsi_value,
         "close": float(close.iloc[-1]),
         "trend_strength": trend_strength,
+        "recovery_mode": recovery_mode,
+        "breadth_rebound_pp": breadth_rebound,
         "vol_low": vol_low,
     }
