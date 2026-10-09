@@ -229,7 +229,10 @@ def log_regime_snapshot(regime: dict, breadth: dict | None) -> None:
     shock = bool(regime.get("shock"))
     breadth_pct = (breadth or {}).get("breadth_pct", 0.0)
     breadth_status = (breadth or {}).get("status")
-    gate_open = trend_ok and vol_regime_ok and (not shock) and (breadth_pct >= Config.BREADTH_WEAK_MIN)
+    gate_open = (
+        (trend_ok or bool(regime.get("recovery_mode")))
+        and vol_regime_ok and (not shock) and (breadth_pct >= Config.BREADTH_WEAK_MIN)
+    )
 
     try:
         conn = _get_connection()
@@ -253,3 +256,35 @@ def log_regime_snapshot(regime: dict, breadth: dict | None) -> None:
         conn.close()
     except Exception as e:
         log.warning(f"⚠️ فشل تسجيل لقطة regime في Neon: {e}")
+
+_breadth_min_cache: tuple = (0.0, None)
+
+
+def get_breadth_min_since(hours: float = 24.0, max_age_seconds: float = 300.0) -> float | None:
+    """أدنى breadth_pct مسجّل في regime_log خلال آخر N ساعة (None عند التعذّر). مُخزَّن 5 دقائق لتخفيف الاتصالات."""
+    global _breadth_min_cache
+    if not _DATABASE_URL:
+        return None
+    now = time.time()
+    if now - _breadth_min_cache[0] < max_age_seconds:
+        return _breadth_min_cache[1]
+    ensure_schema()
+    value = None
+    try:
+        conn = _get_connection()
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT MIN(breadth_pct) FROM regime_log "
+                        "WHERE created_at > now() - (%s * interval '1 hour')",
+                        (float(hours),),
+                    )
+                    row = cur.fetchone()
+        finally:
+            conn.close()
+        value = float(row[0]) if row and row[0] is not None else None
+    except Exception as e:
+        log.warning(f"⚠️ فشل قراءة أدنى breadth من regime_log: {e}")
+    _breadth_min_cache = (now, value)
+    return value
