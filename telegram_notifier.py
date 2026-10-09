@@ -88,7 +88,7 @@ class TelegramNotifier:
     def _fmt(v, spec: str = ".2f", na: str = "N/A") -> str:
         """تنسيق آمن: لا ينهار إذا كانت القيمة None أو NaN."""
         return format(v, spec) if isinstance(v, (int, float)) and v == v else na
-        
+    @staticmethod   
     def _format_signal(s: dict) -> str:
         rating_emoji = {
             "PREMIUM": "🟣",
