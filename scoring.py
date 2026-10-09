@@ -38,7 +38,9 @@ def _bell_score(value: float, sweet_low: float, sweet_high: float, margin: float
 
 def score_market_regime(regime: dict, breadth: dict) -> float:
     """يدمج جودة نظام BTC (trend/vol percentile) مع Market Breadth في مكوّن واحد (20 نقطة)."""
-    if regime.get("shock") or not regime.get("trend_ok"):
+    if regime.get("shock"):
+        return 0.0
+    if not regime.get("trend_ok") and not regime.get("recovery_mode"):
         return 0.0
     trend_strength = regime.get("trend_strength", 1.0)
     vol_pctl = regime.get("vol_percentile")
