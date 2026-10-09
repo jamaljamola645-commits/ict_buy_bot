@@ -143,6 +143,7 @@ class Config:
     OB_MIN_BODY_ATR = 0.25   # initial hypothesis -- يحتاج معايرة عبر backtest
     OB_ISOLATION_WINDOW = 5   # initial hypothesis -- يحتاج معايرة عبر backtest
     SETUP_EXPIRY_CANDLES = 12         # 6-8 شموع بدون retracement -> expired
+    ZONE_BREAK_WINDOW_CANDLES = 12
     CANCEL_ON_FULL_CLOSE_BELOW_FVG = True   # الاسم أُبقي للتوافق؛ يُطبَّق الآن على أي نوع منطقة دخول
     CANCEL_ON_SWEEP_LOW_INVALIDATED = True
     ZONE_TOUCH_RATIO = 0.50           # 1.0 = أي لمس للمنطقة، 0.5 = الوصول للمنتصف (القديم)
