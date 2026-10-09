@@ -17,7 +17,12 @@ from typing import Optional
 
 log = logging.getLogger("ICT-Buy-Bot.telegram")
 
-
+_MACRO_WARNING_AR = {
+    "btc_shock": "صدمة هبوط في البيتكوين (BTC Shock)",
+    "btc_trend_not_ok": "اتجاه البيتكوين غير مناسب",
+    "btc_volatility_not_ok": "تقلب البيتكوين خارج النطاق المقبول",
+    "breadth_weak": "اتساع السوق ضعيف",
+}
 class TelegramNotifier:
     def __init__(self, bot_token: str, signal_chat_id: str, state_chat_id: str):
         self.bot_token = bot_token
@@ -91,7 +96,28 @@ class TelegramNotifier:
             "MODERATE": "🟡",
             "WEAK": "🟠",
         }.get(s.get("rating"), "⚪")
-
+        
+        high_risk = bool(s.get("is_high_risk"))
+        if high_risk:
+            rating_emoji = "🚨"
+            reasons = "، ".join(_MACRO_WARNING_AR.get(w, w) for w in (s.get("macro_warnings") or []))
+            risk_header = (
+                "⚠️ إشارة عالية الخطورة (HIGH RISK) ⚠️\n"
+                f"السبب: {reasons}\n"
+                "الإشارة اجتازت الشروط الفنية لكن بيئة السوق العامة معاكسة -- القرار على مسؤوليتك.\n\n"
+            )
+            title = "HIGH RISK BUY SIGNAL"
+        elif s.get("is_recovery"):
+            risk_header = (
+                "🔄 إشارة في وضع تعافي السوق 🔄\n"
+                "BTC لا يزال تحت EMA200 على 1H، لكن لا توجد صدمة والتقلب طبيعي واتساع السوق ارتد بقوة من قاعه.\n"
+                "مخاطرة أعلى من المعتاد -- الاتجاه الأكبر لم يتأكد بعد.\n\n"
+            )
+            title = "BUY SIGNAL (RECOVERY)"
+        else:
+            risk_header = ""
+            title = "BUY SIGNAL"
+            
         # صفقات OTE: TP1 = قمة الموجة، وهناك TP3. غير ذلك يبقى الشكل القديم.
         fib = s.get("tp2_source") == "fib_extension"
         tp1_lbl = "قمة الموجة، حد أدنى 1R" if fib else "1R"
@@ -104,7 +130,7 @@ class TelegramNotifier:
         zone_entry_line = f"Zone entry: {s['setup_entry_price']:.6f}\n" if s.get("setup_entry_price") else ""
         trigger_line = f"Trigger: {s.get('confirmation_method') or 'N/A'}\n"
         return (
-            f"{rating_emoji} BUY SIGNAL — {s['symbol']}\n"
+            f"{risk_header}{rating_emoji} {title} — {s['symbol']}\n"
             f"التقييم: {s['rating']} ({s['score']}/100)\n\n"
             f"Entry: {s['entry']:.6f}\n"
             f"{zone_entry_line}"
@@ -306,6 +332,8 @@ class TelegramNotifier:
             if shock_reasons:
                 text += f"\n   ⚠️ أسباب الصدمة: {', '.join(shock_reasons)}"
         text += f"\n📌 RSI: {regime.get('rsi', 'N/A')} | Close: {regime.get('close', 'N/A')}"
+        if regime.get("recovery_mode"):
+            text += f"\n🔄 وضع التعافي: مفعّل (ارتداد Breadth {regime.get('breadth_rebound_pp', 0):.1f} نقطة)"
         return text
 
     @staticmethod
