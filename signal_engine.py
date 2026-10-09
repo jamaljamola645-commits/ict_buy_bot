@@ -201,10 +201,21 @@ def build_signal(
         tp1_close_pct=tp1_close_pct,   # صريحة: لا نعتمد على الافتراضي لأن fib_targets قد تكون None
     )
     cost_r = compute_cost_r(entry, sl, spread_pct, impact_pct)
-
+        # مستويات الصفقة تُسجَّل مع كل رفض لاحق (لتحليل العتبات بدقة من Neon لاحقًا)
+    trade_levels = {
+        "entry": entry,
+        "sl": sl,
+        "tp1": fib_targets["tp1"] if fib_targets else entry + Config.TP1_R_MULTIPLE * risk,
+        "tp2": tp2,
+        "tp3": fib_targets["tp3"] if fib_targets else None,
+        "tp2_source": tp2_source,
+        "risk_pct": round(risk / entry * 100.0, 4) if entry else None,
+        "spread_pct": asset_quality.get("spread_pct"),
+        "impact_pct": asset_quality.get("impact_pct"),
+    }
     hard = check_hard_gates(regime, htf_bias, asset_quality, sweep, displacement, zone, net_rr)
     if not hard["passed"]:
-        return {"rejected": True, "reason": "hard_gate_failed", "hard_gates": hard, "net_rr": net_rr}
+        return {"rejected": True, "reason": "hard_gate_failed", "hard_gates": hard, "net_rr": net_rr, **trade_levels}
     macro_warnings = compute_macro_warnings(regime, breadth)   
       
     components = {
@@ -231,7 +242,7 @@ def build_signal(
     ev = compute_trade_ev(score["total"], net_rr, cost_r)
     p_win_est = estimate_win_probability(score["total"])
     if Config.REQUIRE_POSITIVE_EV and ev <= 0:
-        return {"rejected": True, "reason": "non_positive_expected_value", "ev": ev, "score": score, "net_rr": net_rr}
+        return {"rejected": True, "reason": "non_positive_expected_value", "ev": ev, "score": score, "net_rr": net_rr, **trade_levels}
 
     # بوابة جودة عند breadth متوسط (40-55%): تُقبَل فقط إشارات STRONG/PREMIUM.
     # هذا هو التطبيق الفعلي لسياسة "بين 40 و55: يسمح فقط بأعلى جودة setups"
@@ -240,10 +251,10 @@ def build_signal(
     breadth_pct = breadth.get("breadth_pct", 0.0)
     medium_breadth = breadth_pct < Config.BREADTH_STRONG_MIN   # متوسط أو ضعيف: يتطلب Score >= BREADTH_MEDIUM_MIN_SCORE
     if medium_breadth and score["total"] < Config.BREADTH_MEDIUM_MIN_SCORE:
-        return {"rejected": True, "reason": "breadth_medium_requires_strong_setup", "score": score, "net_rr": net_rr}
+        return {"rejected": True, "reason": "breadth_medium_requires_strong_setup", "score": score, "net_rr": net_rr, **trade_levels}
    
     if score["total"] < Config.SCORE_INVALID_MAX:
-        return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr}
+        return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr, **trade_levels}
 
 
     return {
