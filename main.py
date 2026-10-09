@@ -33,7 +33,7 @@ import threading
 import pandas as pd
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from dataclasses import dataclass, field
-from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot
+from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since
 from trade_tracker import add_trade, check_active_trades, ensure_trades_schema
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
@@ -504,7 +504,11 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
 
     # 1) BTC Regime
     btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
-    regime = compute_btc_regime(btc_1h, breadth_pct=breadth["breadth_pct"], prior_breadth_pct=cache.prior_breadth_pct)
+    breadth_min_recent = get_breadth_min_since(Config.RECOVERY_LOOKBACK_HOURS)
+    regime = compute_btc_regime(
+        btc_1h, breadth_pct=breadth["breadth_pct"], prior_breadth_pct=cache.prior_breadth_pct,
+        breadth_min_recent=breadth_min_recent,
+    )
     cache.prior_breadth_pct = breadth["breadth_pct"]  # يُحدَّث بعد الاستخدام مباشرة -- يصبح "breadth الدورة السابقة" للمرة القادمة
 
     _log_regime_if_due(regime, breadth, cache)
@@ -523,13 +527,23 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     # 2) تحديث الـpending setups أولًا
     update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
 
-    # 3) البحث عن setups جديدة فقط إذا كانت بيئة السوق تسمح
-    if not (regime["shock"] or not regime["trend_ok"] or not regime["vol_regime_ok"]):
-        if breadth["breadth_pct"] < Config.BREADTH_WEAK_MIN:
-            log.info("Market breadth ضعيف جدًا -> لا صفقات جديدة هذه الدورة.")
-        else:
-            scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache)
-
+    # 3) البحث عن setups جديدة
+    macro_blocked = (
+        regime["shock"]
+        or (not regime["trend_ok"] and not regime.get("recovery_mode"))
+        or not regime["vol_regime_ok"]
+        or breadth["breadth_pct"] < Config.BREADTH_WEAK_MIN
+    )
+    if regime.get("recovery_mode"):
+        log.info(f"🔄 وضع التعافي مفعّل (ارتداد Breadth {regime.get('breadth_rebound_pp'):.1f} نقطة) -> يستمر المسح.")
+      
+    if macro_blocked and not Config.ALLOW_HIGH_RISK_MACRO_SIGNALS:
+        log.info("بيئة السوق غير مقبولة (BTC/Breadth) -> لا setups جديدة هذه الدورة.")
+    else:
+        if macro_blocked:
+            log.info("بيئة السوق معاكسة -- يستمر المسح وستُصنَّف الإشارات HIGH RISK.")
+        scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache)
+      
     # تحديث الحالة المخزنة للرد على الأوامر
     pending_count = len(state.data.get("pending_setups", {}))
     now = time.time()
