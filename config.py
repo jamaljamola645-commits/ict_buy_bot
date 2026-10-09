@@ -288,3 +288,8 @@ class Config:
     CONFIRM_REQUIRE_BULLISH_CANDLE = True   # شمعة التأكيد يجب أن تكون خضراء (close > open)
     MAX_CHASE_ATR = 0.30                    # أقصى ابتعاد لإغلاق التأكيد فوق الحد العلوي للمنطقة (بوحدة ATR)
     CONFIRM_ZONE_PROXIMITY_CANDLES = 3   # يجب أن تكون إحدى آخر N شموع (بما فيها شمعة التأكيد) قد لمست المنطقة
+    ZONE_BREAK_GRACE_ENABLED = True
+    BREAKDOWN_RECLAIM_VOLUME_MULT = 1.5
+    BREAKDOWN_RECLAIM_BUFFER_ATR = 0.03
+    BREAKDOWN_RECLAIM_REQUIRE_MID = True
+    BREAKDOWN_RECLAIM_VOLUME_LOOKBACK = 20
