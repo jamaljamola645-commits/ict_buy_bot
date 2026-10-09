@@ -218,7 +218,7 @@ class Config:
     TAKER_FEE_PCT = 0.10               # % لكل جهة (رسوم Binance الافتراضية بدون خصومات)
     ESTIMATED_SLIPPAGE_PCT = 0.05      # % تقديري إضافي بخلاف الـspread/impact المحسوبين فعليًا
     MIN_NET_RR = 1.20
-    MIN_BLENDED_NET_RR = 1.35   # عتبة الـRR المرجّح (Blended)، أقل من MIN_NET_RR لأنه يشمل TP1 -- يُعاير بالـbacktest
+    MIN_BLENDED_NET_RR = 1.33   # عتبة الـRR المرجّح (Blended)، أقل من MIN_NET_RR لأنه يشمل TP1 -- يُعاير بالـbacktest
     OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
     TP2_MIN_R = 2.0              # أقرب قمة بنيوية تعطي على الأقل 2R إجمالي
     TP2_FALLBACK_R = 2.5         # إن لم توجد قمة مناسبة: الهدف = الدخول + 2.5R
