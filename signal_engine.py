@@ -1,6 +1,6 @@
 """
 signal_engine.py
-=================
+================
 المنسّق (orchestrator) الذي يربط كل الطبقات معًا:
   1) scan_symbol_for_new_setup(): يبحث عن Sweep -> Displacement -> منطقة دخول
      (FVG ثم Order Block ثم Breaker Block ثم OTE، انظر entry_zones.py) جديدة
