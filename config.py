@@ -266,6 +266,8 @@ class Config:
         "volume": 10,
         "momentum": 5,
         "execution_quality": 5,
+        "execution_quality": 5,
+        "key_level": 6,
     }
     ZONE_TYPE_BASE_QUALITY = {"FVG": 0.70, "OB": 0.65, "BREAKER": 0.60, "OTE": 0.50}   # initial hypothesis
     ZONE_SIZE_BONUS_MAX = 0.30   # مكافأة الحجم القصوى فوق القاعدة (لغير OTE)
