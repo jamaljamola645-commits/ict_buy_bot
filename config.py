@@ -311,3 +311,7 @@ class Config:
     LEVEL_ALERT_COOLDOWN_HOURS = 12
     LEVEL_ALERTS_MAX_PER_CYCLE = 5
     LEVEL_ALERT_LABELS = {"ATH", "ATL", "PWH", "PWL", "PMH", "PML"}
+    SL_BREACH_RECOVERY_ENABLED = True       # بدل إلغاء فوري عند كسر الستوب/قاع الـSweep
+    SL_BREACH_MAX_DEPTH_ATR = 1.5           # أقصى عمق تحت الستوب القديم (بالـATR)، أعمق = انهيار -> إلغاء
+    SL_BREACH_MAX_RISK_MULT = 2.0           # أقصى توسّع للمخاطرة بعد نقل الستوب
+    SL_BREACH_REQUIRE_VOLUME_RECLAIM = True # بعد الاختراق: استعادة بحجم فقط
