@@ -162,7 +162,20 @@ class StateStore:
             "expiry_ts": time.time() + cooldown_minutes * 60,
         }
         self.save()
+      
+    # ---- Level alerts dedup ----
+    def was_level_alerted(self, key: str) -> bool:
+        exp = self.data.get("level_alerts", {}).get(key)
+        return exp is not None and time.time() < exp
 
+    def mark_level_alerted(self, key: str, cooldown_minutes: int) -> None:
+        d = self.data.setdefault("level_alerts", {})
+        now = time.time()
+        for k in [k for k, v in d.items() if v <= now]:   # تنظيف المنتهي
+            del d[k]
+        d[key] = now + cooldown_minutes * 60
+        self.save()
+      
     def is_same_setup_recently_expired(self, symbol: str, swing_low: float, sweep_low: float) -> bool:
         entry = self.data.get("recently_expired", {}).get(symbol)
         if not entry or time.time() >= entry["expiry_ts"]:
