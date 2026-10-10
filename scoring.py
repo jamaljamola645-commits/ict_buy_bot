@@ -112,7 +112,12 @@ def score_momentum(rsi_rising: bool, rsi_val: float | None, ema_fast_gt_slow: bo
         score += 0.25
     return _clip01(score)
 
-
+def score_key_level(ctx: dict | None) -> float:
+    """قرب منطقة الدخول من قاع/دعم مهم (key_levels.zone_level_context)."""
+    if not ctx or not ctx.get("near_support"):
+        return 0.0
+    return _clip01(ctx.get("support_score", 0.0))
+  
 def score_execution_quality(spread_pct: float, impact_pct: float) -> float:
     spread_score = _linear_score(spread_pct, Config.MAX_SPREAD_PCT, 0.0)
     impact_score = _linear_score(impact_pct, Config.MAX_EXECUTION_IMPACT_PCT, 0.0)
@@ -131,7 +136,7 @@ def compute_quality_score(components: dict) -> dict:
         breakdown[key] = round(contribution, 2)
         total += contribution
 
-    total = round(total, 2)
+    total = round(min(total, 100.0), 2)
     if total < Config.SCORE_INVALID_MAX:
         rating = "INVALID"
     elif total < Config.SCORE_WEAK_MAX:
