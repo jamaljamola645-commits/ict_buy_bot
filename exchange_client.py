@@ -72,6 +72,7 @@ class ExchangeClient:
         self._markets = None
         self._banned_until = 0.0
         self._listing_age_cache: dict[str, float | None] = {}
+        self._last_tickers: dict = {}
         self._backoff_seconds = getattr(
             Config, "RATE_LIMIT_BACKOFF_SECONDS", DEFAULT_RATE_LIMIT_BACKOFF_SECONDS
         )
@@ -147,7 +148,19 @@ class ExchangeClient:
         df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
         df = df.set_index("timestamp")
         return df
+    def get_last_price(self, symbol: str) -> float | None:
+        """آخر سعر من آخر fetch_tickers (بلا أي طلب شبكة إضافي)."""
+        t = self._last_tickers.get(symbol) or {}
+        p = t.get("last") or t.get("close")
+        return float(p) if p else None
 
+    def fetch_ohlcv_raw_df(self, symbol: str, timeframe: str, limit: int = 200) -> pd.DataFrame:
+        """شموع خام تشمل الشمعة الجارية -- لمستويات الفريمات الكبيرة (key_levels.py تحدد الإغلاق بنفسها)."""
+        raw = self._request(self.exchange.fetch_ohlcv, symbol, timeframe=timeframe, limit=limit)
+        df = pd.DataFrame(raw, columns=["timestamp", "open", "high", "low", "close", "volume"])
+        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
+        return df.set_index("timestamp")
+      
     def fetch_order_book(self, symbol: str, limit: int = 50) -> dict:
         return self._request(self.exchange.fetch_order_book, symbol, limit=limit)
 
@@ -167,6 +180,7 @@ class ExchangeClient:
         markets = self.load_markets()
         try:
             tickers = self.fetch_tickers()
+            self._last_tickers = tickers
         except ExchangeBackoffError:
             raise
         except Exception as e:
