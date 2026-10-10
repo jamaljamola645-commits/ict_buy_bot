@@ -293,3 +293,19 @@ class Config:
     BREAKDOWN_RECLAIM_BUFFER_ATR = 0.03
     BREAKDOWN_RECLAIM_REQUIRE_MID = True
     BREAKDOWN_RECLAIM_VOLUME_LOOKBACK = 20
+    # === Key Levels (المرحلة 1) ===
+    KEY_LEVELS_ENABLED = True
+    KEY_LEVELS_TTL_HOURS = 6                 # أقصى عمر للمستويات (وتُبطَل عند تغيّر اليوم UTC)
+    KEY_LEVELS_REFRESH_PER_CYCLE = 6         # عدد الرموز المحدَّثة كل دورة (3 طلبات لكل رمز)
+    KEY_LEVELS_1D_CANDLES = 200
+    KEY_LEVELS_1W_CANDLES = 200
+    KEY_LEVELS_1M_CANDLES = 1000
+    KEY_LEVELS_CLUSTER_TOL_PCT = 0.40
+    KEY_LEVELS_MIN_TOUCHES_SR = 2
+    ATH_ATL_MIN_MONTHS = 6                   # لا يُعتبر "تاريخي" إلا بعد 6 أشهر تداول على الأقل
+    KEY_LEVEL_NEAR_ATR = 0.5                 # نافذة القرب أسفل قاع الـSweep/المنطقة (بوحدة ATR)
+    LEVEL_ALERT_BAND_PCT = 0.50              # "وصل" = ضمن 0.5% من المستوى
+    LEVEL_ALERT_BEYOND_PCT = 1.5             # أو تجاوزه حتى 1.5%
+    LEVEL_ALERT_COOLDOWN_HOURS = 12
+    LEVEL_ALERTS_MAX_PER_CYCLE = 5
+    LEVEL_ALERT_LABELS = {"ATH", "ATL", "PWH", "PWL", "PMH", "PML"}
