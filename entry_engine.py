@@ -118,7 +118,35 @@ def _zone_break_grace_active(setup) -> bool:
         and setup.candles_waited <= setup.expires_after_candles   # الشمعة الـ12 نفسها ضمن النافذة
     )
 
+_SLB_KEY = "_sl_breach"
 
+
+def _sl_breach_state(setup):
+    snap = setup.detection_snapshot
+    return snap.get(_SLB_KEY) if isinstance(snap, dict) else None
+
+
+def _invalidation_recovery(setup, last_low: float, candle_ts: str, reason_if_off: str):
+    """
+    ذيل تحت الـSL أو إغلاق تحت قاع الـSweep: بدل الإلغاء الفوري نسجّل أدنى قاع
+    جديد وننتظر استعادة المنطقة. يُرجع None (التعافي مفتوح) أو نتيجة CANCEL.
+    """
+    atr = float(setup.atr_at_detection or 0.0)
+    if not (_cfg("SL_BREACH_RECOVERY_ENABLED", True) and atr > 0 and _zone_break_grace_active(setup)):
+        return {"action": "CANCEL", "reason": reason_if_off, "confirmation": None}
+
+    if not isinstance(setup.detection_snapshot, dict):
+        setup.detection_snapshot = {}
+    st = setup.detection_snapshot.setdefault(_SLB_KEY, {"first_ts": candle_ts, "min_low": float(last_low)})
+    if last_low < st["min_low"]:
+        st["min_low"] = float(last_low)
+
+    if (setup.sl - st["min_low"]) / atr > _cfg("SL_BREACH_MAX_DEPTH_ATR", 1.5):
+        return {"action": "CANCEL", "reason": "sl_breach_too_deep", "confirmation": None}
+
+    _mark_zone_broken(setup, candle_ts)
+    return None
+  
 def _detect_breakdown_reclaim(df_15m, idx: int, setup, was_broken: bool) -> dict:
     """
     استعادة المنطقة بعد اختراقها للأسفل (تُفحص فقط إن كانت المنطقة مخترقة سابقًا):
@@ -398,10 +426,12 @@ def evaluate_pending_setup(
 
     # 1) إبطال سعري حقيقي (يعمل بنفس القوة أثناء المراقبة الثانوية)
     if Config.CANCEL_ON_SL_WICK_BREACH and last_low < setup.sl:
-        return {"action": "CANCEL", "reason": "sl_breached_by_wick", "confirmation": None}
+        _res = _invalidation_recovery(setup, last_low, current_candle_ts, "sl_breached_by_wick")
+        if _res:
+            return _res
 
     # حالة الاختراق قبل هذه الشمعة (تُستخدم لكشف الاستعادة)
-    was_broken = _is_zone_broken(setup)
+    was_broken = _is_zone_broken(setup) or (_sl_breach_state(setup) is not None)
 
     _cancel_buf = Config.CANCEL_ZONE_BUFFER_ATR * (setup.atr_at_detection or 0.0)
     if Config.CANCEL_ON_FULL_CLOSE_BELOW_FVG and last_close < (setup.zone_low - _cancel_buf):
@@ -413,7 +443,9 @@ def evaluate_pending_setup(
 
     # 2) إبطال: انكسار قاع الـsweep نفسه
     if Config.CANCEL_ON_SWEEP_LOW_INVALIDATED and last_close < setup.sweep_low:
-        return {"action": "CANCEL", "reason": "sweep_low_invalidated", "confirmation": None}
+        _res = _invalidation_recovery(setup, last_low, current_candle_ts, "sweep_low_invalidated")
+        if _res:
+            return _res
 
     # OTE فقط: امتداد الموجة لقمة أعلى قبل أي لمس يُبطل النطاق (الساق تغيّرت)
     if setup.zone_type == "OTE" and not setup.retracement_touched:
@@ -442,6 +474,10 @@ def evaluate_pending_setup(
         main_confirmed = bool(rejection["confirmed"] or mss["confirmed"]
                               or reclaim["confirmed"] or cvd["confirmed"])
         bd_confirmed = bool(bd["confirmed"])
+        _slb = _sl_breach_state(setup)
+        if _slb is not None and _cfg("SL_BREACH_REQUIRE_VOLUME_RECLAIM", True):
+            main_confirmed = False                      # بعد الاختراق: استعادة بحجم فقط
+            bd_confirmed = bool(bd["volume_reclaim"])
 
         killzone_blocked = False
         if ((main_confirmed or bd_confirmed) and setup.zone_type == "OTE"
@@ -494,6 +530,17 @@ def evaluate_pending_setup(
 
         if trigger_method is not None:
             confirmation["method"] = trigger_method
+            if _slb is not None and _slb["min_low"] < setup.sl:
+                _atr = float(setup.atr_at_detection or 0.0)
+                _new_sl = _slb["min_low"] - Config.SL_BUFFER_ATR_MULT * _atr
+                _planned = float(setup.entry_price) - float(setup.sl)
+                if _planned > 0 and (last_close - _new_sl) > _cfg("SL_BREACH_MAX_RISK_MULT", 2.0) * _planned:
+                    return {"action": "CANCEL", "reason": "sl_breach_risk_too_wide", "confirmation": confirmation}
+                # لا نعدّل setup.sl هنا (evaluate_with_catchup قد يتجاهل تفعيلًا قديمًا)؛
+                # الستوب الجديد يُمرَّر داخل confirmation ويطبّقه main.py عند التفعيل الفعلي.
+                confirmation["sl_recovery"] = {
+                    "new_sl": _new_sl, "old_sl": float(setup.sl), "breach_low": _slb["min_low"],
+                }
             return {
                 "action": "TRIGGER",
                 "reason": f"price_action_confirmed_{trigger_method}",
