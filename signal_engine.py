@@ -18,6 +18,7 @@ from indicators import atr
 from liquidity_sweep import iter_liquidity_sweeps
 from displacement import find_displacement
 from entry_zones import find_entry_zone
+from key_levels import zone_level_context, describe_context_ar
 from risk_engine import (
     find_opposing_liquidity, compute_fib_targets,
     compute_blended_net_rr, compute_cost_r,
@@ -33,6 +34,7 @@ from scoring import (
     score_volume,
     score_momentum,
     score_execution_quality,
+    score_key_level,
 )
 
 
@@ -140,6 +142,7 @@ def build_signal(
     displacement: dict,
     zone: dict,
     confirmation: dict | None,
+    key_levels: list | None = None,
 ) -> dict:
     """
     يبني الإشارة النهائية بعد تفعيل الدخول (retracement تحقق). يُرجع dict يحتوي دومًا
@@ -217,7 +220,15 @@ def build_signal(
     if not hard["passed"]:
         return {"rejected": True, "reason": "hard_gate_failed", "hard_gates": hard, "net_rr": net_rr, **trade_levels}
     macro_warnings = compute_macro_warnings(regime, breadth)   
-      
+
+    kl_ctx = (
+        zone_level_context(
+            key_levels, zone.get("zone_low"), zone.get("zone_high"),
+            sweep.get("sweep_low"), atr_val,
+        )
+        if (Config.KEY_LEVELS_ENABLED and key_levels) else None
+    )
+
     components = {
         "market_regime": score_market_regime(regime, breadth),
         "htf_trend": score_htf_trend(htf_bias),
@@ -237,6 +248,7 @@ def build_signal(
         "execution_quality": score_execution_quality(
             asset_quality.get("spread_pct", 0.0), asset_quality.get("impact_pct", 0.0)
         ),
+        "key_level": score_key_level(kl_ctx),
     }
     score = compute_quality_score(components)
     ev = compute_trade_ev(score["total"], net_rr, cost_r)
@@ -289,5 +301,7 @@ def build_signal(
         "macro_warnings": macro_warnings,
         "tp2_source": tp2_source,
         "confirmation_method": confirmation.get("method"),
+        "key_level_context": kl_ctx,
+        "key_level_note": describe_context_ar(kl_ctx),
 
     }
