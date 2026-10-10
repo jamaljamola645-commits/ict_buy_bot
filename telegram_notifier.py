@@ -129,6 +129,7 @@ class TelegramNotifier:
         tp3_line = f"TP3 (امتداد -0.62): {s['tp3']:.6f}\n" if s.get("tp3") else ""
         zone_entry_line = f"Zone entry: {s['setup_entry_price']:.6f}\n" if s.get("setup_entry_price") else ""
         trigger_line = f"Trigger: {s.get('confirmation_method') or 'N/A'}\n"
+        kl_line = f"{s['key_level_note']}\n" if s.get("key_level_note") else ""
         return (
             f"{risk_header}{rating_emoji} {title} — {s['symbol']}\n"
             f"التقييم: {s['rating']} ({s['score']}/100)\n\n"
@@ -144,6 +145,8 @@ class TelegramNotifier:
             f" | P(win)≈{TelegramNotifier._fmt(s.get('p_win_est'), '.0%')}"
             f" | التكلفة≈{TelegramNotifier._fmt(s.get('cost_r'))}R\n\n"
             f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
+            f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
+            f"{kl_line}"
             f"Sweep penetration: {TelegramNotifier._fmt(s.get('sweep_penetration_atr'))} ATR\n"
             f"Displacement body: {TelegramNotifier._fmt(s.get('displacement_body_atr'))} ATR\n"
             f"RVOL: {TelegramNotifier._fmt(s.get('rvol'))}\n"
