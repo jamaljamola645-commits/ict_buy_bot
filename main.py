@@ -106,10 +106,15 @@ CANCEL_REASONS_AR = {
     "close_below_entry_zone": "إغلاق شمعة كامل تحت منطقة الدخول (FVG/OB/Breaker/OTE)",
     "sweep_low_invalidated": "انكسار قاع الـSweep",
     "ote_leg_extended": "امتدت الموجة لقمة أعلى قبل عودة السعر للمنطقة، فلم يعد نطاق OTE صالحًا",
+    "sl_breached_by_wick": "كسر ذيل الشمعة وقف الخسارة خارج نافذة الاستعادة",
+    "sl_breach_too_deep": "اختراق وقف الخسارة أعمق من الحد المسموح (انهيار حقيقي)",
+    "sl_breach_risk_too_wide": "الوقف الجديد بعد الاختراق يجعل المخاطرة أوسع من المسموح",
+    "ote_leg_extended": "امتدت الموجة لقمة أعلى قبل لمس منطقة OTE",
 }
 EXPIRE_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر إلى منطقة الدخول خلال المدة المسموحة",
     "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد (لا Rejection Wick ولا Micro MSS ولا CVD) قبل انتهاء الصلاحية",
+    "zone_broken_no_reclaim_in_window": "اخترق السعر المنطقة ولم يستعدها خلال نافذة الارتداد",
 }
 REJECTION_REASONS_AR = {
     "invalid_risk_non_positive": "خطأ في حساب المخاطرة (SL غير منطقي)",
@@ -320,11 +325,13 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     log.debug(f"{symbol}: تعذر جلب المستويات ({e})")
                     _levels = None
                   
+                _rec = (result.get("confirmation") or {}).get("sl_recovery") or {}
+                trade_sl = float(_rec.get("new_sl", setup.sl)) 
                 live_entry = float(df_15m["close"].iloc[-1])   # السعر القابل للتنفيذ الآن
                 signal = build_signal(
                     symbol=symbol,
                     entry=live_entry,
-                    sl=setup.sl,
+                    sl=trade_sl,
                     atr_val=setup.atr_at_detection,
                     df_4h_htf=df_4h,
                     regime=regime,
