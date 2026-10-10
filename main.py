@@ -85,6 +85,7 @@ from asset_quality import check_asset_quality
 from htf_bias import check_htf_bias
 from signal_engine import scan_symbol_for_new_setup, build_signal
 from entry_engine import create_pending_setup, evaluate_pending_setup, evaluate_with_catchup
+from key_levels import KeyLevelsCache, run_level_alerts
 
 logging.basicConfig(
     level=logging.INFO,
@@ -140,7 +141,7 @@ class RuntimeCache:
     cycle_count: int = 0
     last_regime_log_ts: float = 0.0
     prior_breadth_pct: float | None = None  # جديد: آخر breadth_pct استُخدم فعليًا، لتفعيل شرط تدهور الـbreadth ضمن compute_btc_regime
-
+    level_cache: KeyLevelsCache = field(default_factory=KeyLevelsCache)
 
 def get_cached_4h(exchange, symbol: str, cache: RuntimeCache):
     """يُعيد بيانات 4H من الكاش إن كانت حديثة بما يكفي، وإلا يجلبها ويحدّث الكاش."""
@@ -311,6 +312,14 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     "type": setup.zone_type, "zone_low": setup.zone_low, "zone_high": setup.zone_high, "fresh": True,
                 }
               
+                try:
+                    _levels = cache.level_cache.ensure(exchange, symbol) if Config.KEY_LEVELS_ENABLED else None
+                except ExchangeBackoffError:
+                    raise
+                except Exception as e:
+                    log.debug(f"{symbol}: تعذر جلب المستويات ({e})")
+                    _levels = None
+                  
                 live_entry = float(df_15m["close"].iloc[-1])   # السعر القابل للتنفيذ الآن
                 signal = build_signal(
                     symbol=symbol,
@@ -327,6 +336,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     displacement=displacement_full,
                     zone=zone_full,
                     confirmation=result.get("confirmation"),
+                    key_levels=_levels,
                 )
                 signal["setup_entry_price"] = setup.entry_price
                 log_signal_event(symbol, signal) 
@@ -501,7 +511,14 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
 
     breadth = get_or_refresh_breadth(exchange, universe, cache)
     log.info(f"Market Breadth: {breadth['breadth_pct']:.1f}% ({breadth['status']})")
-
+    try:
+        cache.level_cache.refresh_budgeted(exchange, universe)
+        run_level_alerts(exchange, state, notifier, universe, cache.level_cache)
+    except ExchangeBackoffError:
+        raise
+    except Exception as e:
+        log.warning(f"فشل تحديث/فحص المستويات: {e}")
+      
     # 1) BTC Regime
     btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
     breadth_min_recent = get_breadth_min_since(Config.RECOVERY_LOOKBACK_HOURS)
