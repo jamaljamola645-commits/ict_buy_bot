@@ -13,7 +13,7 @@ from config import Config
 from indicators import find_significant_swing_lows
 
 
-def iter_liquidity_sweeps(df_15m, atr14):
+def _iter_swing_sweeps(df_15m, atr14):
     """
     ملاحظة تصميمية مهمة: بعد حدوث sweep ناجح (كسر ثم استعادة)، قاع شمعة الـsweep
     نفسها غالبًا يصبح -بعد شمعتين- "Confirmed Swing Low" جديد بحكم التعريف (لا يوجد
@@ -94,6 +94,13 @@ def iter_liquidity_sweeps(df_15m, atr14):
                         # إذا تحققت الاستعادة ولكن الاختراق كان أعمق/أقل من الشروط، نوقف البحث لهذه الشمعة
                         continue
 
+def iter_liquidity_sweeps(df_15m, atr14, key_levels=None):
+    """القديم (Sweep على Swing Low 15M) أولًا بلا أي تغيير، ثم Sweep على قيعان الفريمات الكبيرة (key_levels.py)."""
+    yield from _iter_swing_sweeps(df_15m, atr14)
+    if key_levels and getattr(Config, "KEY_LEVEL_SWEEP_ENABLED", True):
+        from key_levels import iter_key_level_sweeps
+        yield from iter_key_level_sweeps(df_15m, atr14, key_levels)
+        
 def find_liquidity_sweep(df_15m, atr14) -> dict | None:
     return next(iter_liquidity_sweeps(df_15m, atr14), None)
     
