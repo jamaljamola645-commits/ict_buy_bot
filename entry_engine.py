@@ -82,7 +82,13 @@ def create_pending_setup(symbol: str, sweep: dict, displacement: dict, zone: dic
 def _touch_level(setup) -> float:
     return setup.zone_low + Config.ZONE_TOUCH_RATIO * (setup.zone_high - setup.zone_low)
 
-
+def signal_limit_entry(setup) -> float:
+    """سعر الدخول (Limit) الذي تحمله الإشارة: داخل النصف العلوي من المنطقة (OTE: 0.705 كما هو)."""
+    if setup.zone_type == "OTE":
+        return float(setup.entry_price)
+    ratio = float(_cfg("SIGNAL_ENTRY_ZONE_RATIO", 0.75))
+    return float(setup.zone_low + ratio * (setup.zone_high - setup.zone_low))
+  
 # ---------------------------------------------------------------------------
 # حالة "اختراق المنطقة للأسفل" (نافذة السماح بالارتداد)
 # تُحفظ داخل setup.detection_snapshot (dict يُحفظ أصلًا مع الـsetup) كي لا نحتاج
@@ -363,6 +369,7 @@ def _confirm_candle_gate(df_15m, idx: int, setup, require_mid: bool | None = Non
         require_mid = Config.TRIGGER_REQUIRE_CLOSE_ABOVE_MID
     o = float(df_15m["open"].iloc[idx])
     c = float(df_15m["close"].iloc[idx])
+    l = float(df_15m["low"].iloc[idx])
     zone_mid = setup.zone_low + 0.5 * (setup.zone_high - setup.zone_low)
 
     planned_risk = float(setup.entry_price) - float(setup.sl)
@@ -375,10 +382,16 @@ def _confirm_candle_gate(df_15m, idx: int, setup, require_mid: bool | None = Non
 
     reasons = []
     if Config.CONFIRM_REQUIRE_BULLISH_CANDLE and not (c > o):
-        reasons.append("bearish_candle")
+        # استثناء: حمراء لمست المنطقة وأغلقت فوق حدها العلوي كاملًا = استعادة كاملة
+        full_reclaim = bool(
+            _cfg("BEARISH_OK_IF_CLOSE_ABOVE_ZONE", True)
+            and l <= _touch_level(setup) and c > setup.zone_high
+        )
+        if not full_reclaim:
+            reasons.append("bearish_candle")
     if require_mid and c <= zone_mid:
         reasons.append("close_not_above_zone_mid")
-    if max_close is not None and c > max_close:
+    if _cfg("CHASE_BLOCKS_CONFIRMATION", False) and max_close is not None and c > max_close:
         reasons.append("price_extended_chasing")
 
     k = max(1, int(Config.CONFIRM_ZONE_PROXIMITY_CANDLES))
@@ -475,8 +488,11 @@ def evaluate_pending_setup(
                               or reclaim["confirmed"] or cvd["confirmed"])
         bd_confirmed = bool(bd["confirmed"])
         _slb = _sl_breach_state(setup)
+        _full_reclaim_after_breach = False
         if _slb is not None and _cfg("SL_BREACH_REQUIRE_VOLUME_RECLAIM", True):
-            main_confirmed = False                      # بعد الاختراق: استعادة بحجم فقط
+            # بعد اختراق الستوب: استعادة بحجم، أو استعادة كاملة فوق سقف المنطقة (بعد لمسها)
+            _full_reclaim_after_breach = bool(_cfg("SL_BREACH_ALLOW_FULL_RECLAIM", True) and reclaim["confirmed"])
+            main_confirmed = _full_reclaim_after_breach
             bd_confirmed = bool(bd["volume_reclaim"])
 
         killzone_blocked = False
@@ -497,6 +513,9 @@ def evaluate_pending_setup(
             main_method = "cvd"
         else:
             main_method = None
+
+        if _full_reclaim_after_breach:
+            main_method = "zone_reclaim"
         detected_method = main_method or ("breakdown_reclaim" if bd["confirmed"] else None)
 
         confirmation = {
@@ -527,6 +546,15 @@ def evaluate_pending_setup(
                 gate_used = gate_bd
         confirmation["candle_gate"] = gate_used
         gate_blocked = bool((main_confirmed or bd_confirmed) and trigger_method is None)
+        if gate_blocked and isinstance(setup.detection_snapshot, dict):
+            _blk = setup.detection_snapshot.setdefault("_blocked", [])
+            if not _blk or _blk[-1].get("ts") != current_candle_ts:
+                _blk.append({
+                    "ts": current_candle_ts, "method": detected_method,
+                    "reasons": list(gate_used["reasons"]),
+                    "close": last_close, "zone_high": float(setup.zone_high),
+                })
+                del _blk[:-10]
 
         if trigger_method is not None:
             confirmation["method"] = trigger_method
@@ -534,7 +562,7 @@ def evaluate_pending_setup(
                 _atr = float(setup.atr_at_detection or 0.0)
                 _new_sl = _slb["min_low"] - Config.SL_BUFFER_ATR_MULT * _atr
                 _planned = float(setup.entry_price) - float(setup.sl)
-                if _planned > 0 and (last_close - _new_sl) > _cfg("SL_BREACH_MAX_RISK_MULT", 2.0) * _planned:
+                if _planned > 0 and (min(last_close, signal_limit_entry(setup)) - _new_sl) > _cfg("SL_BREACH_MAX_RISK_MULT", 2.0) * _planned:
                     return {"action": "CANCEL", "reason": "sl_breach_risk_too_wide", "confirmation": confirmation}
                 # لا نعدّل setup.sl هنا (evaluate_with_catchup قد يتجاهل تفعيلًا قديمًا)؛
                 # الستوب الجديد يُمرَّر داخل confirmation ويطبّقه main.py عند التفعيل الفعلي.
