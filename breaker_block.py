@@ -14,6 +14,8 @@ from fvg import has_bullish_imbalance
 
 
 def find_breaker_block(df_15m, sweep: dict, atr14) -> dict | None:
+    if sweep.get("swing_idx") is None:      # Sweep على مستوى فريم أكبر (key_levels): لا L1/H1 على 15M
+        return None
     swing_idx = int(sweep["swing_idx"])
     sweep_idx = int(sweep["sweep_idx"])
     reclaim_idx = int(sweep.get("reclaim_idx", sweep_idx))
