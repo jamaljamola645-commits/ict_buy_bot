@@ -486,6 +486,7 @@ def evaluate_pending_setup(
 
         main_confirmed = bool(rejection["confirmed"] or mss["confirmed"]
                               or reclaim["confirmed"] or cvd["confirmed"])
+        _raw_main_confirmed = main_confirmed
         bd_confirmed = bool(bd["confirmed"])
         _slb = _sl_breach_state(setup)
         _full_reclaim_after_breach = False
@@ -494,6 +495,8 @@ def evaluate_pending_setup(
             _full_reclaim_after_breach = bool(_cfg("SL_BREACH_ALLOW_FULL_RECLAIM", True) and reclaim["confirmed"])
             main_confirmed = _full_reclaim_after_breach
             bd_confirmed = bool(bd["volume_reclaim"])
+        _slb_suppressed = bool(_slb is not None and _raw_main_confirmed
+                               and not main_confirmed and not bd_confirmed)
 
         killzone_blocked = False
         if ((main_confirmed or bd_confirmed) and setup.zone_type == "OTE"
@@ -546,16 +549,20 @@ def evaluate_pending_setup(
                 gate_used = gate_bd
         confirmation["candle_gate"] = gate_used
         gate_blocked = bool((main_confirmed or bd_confirmed) and trigger_method is None)
-        if gate_blocked and isinstance(setup.detection_snapshot, dict):
+        _blk_reasons = (
+            list(gate_used["reasons"]) if gate_blocked
+            else (["sl_breach_needs_volume_or_full_reclaim"] if _slb_suppressed else [])
+        )
+        if _blk_reasons and isinstance(setup.detection_snapshot, dict):
             _blk = setup.detection_snapshot.setdefault("_blocked", [])
             if not _blk or _blk[-1].get("ts") != current_candle_ts:
                 _blk.append({
                     "ts": current_candle_ts, "method": detected_method,
-                    "reasons": list(gate_used["reasons"]),
+                    "reasons": _blk_reasons,
                     "close": last_close, "zone_high": float(setup.zone_high),
                 })
                 del _blk[:-10]
-
+              
         if trigger_method is not None:
             confirmation["method"] = trigger_method
             if _slb is not None and _slb["min_low"] < setup.sl:
