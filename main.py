@@ -86,6 +86,7 @@ from htf_bias import check_htf_bias
 from signal_engine import scan_symbol_for_new_setup, build_signal
 from entry_engine import create_pending_setup, evaluate_pending_setup, evaluate_with_catchup
 from key_levels import KeyLevelsCache, run_level_alerts
+from reversal import detect_reversal_candle, build_reversal_signal
 
 logging.basicConfig(
     level=logging.INFO,
@@ -497,6 +498,69 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache
             log.warning(f"{symbol}: خطأ أثناء المسح ({e})")
             continue
 
+def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime, breadth, cache) -> None:
+    """مسار الانعكاس بعد هبوط حاد (reversal.py). يعيد استخدام شموع 15M المجلوبة في المسح بلا طلبات إضافية."""
+    if not getattr(Config, "REVERSAL_ENABLED", False):
+        return
+    for symbol in universe:
+        df_15m = df_15m_cache.get(symbol)
+        if df_15m is None or state.is_in_cooldown(symbol) or state.get_pending_setup(symbol):
+            continue
+        try:
+            det = detect_reversal_candle(df_15m)
+            if not det or state.was_reversal_seen(symbol, det["candle_ts"]):
+                continue
+            state.mark_reversal_seen(symbol, det["candle_ts"])   # قبل أي طلب شبكة: شمعة واحدة = محاولة واحدة
+
+            df_4h = get_cached_4h(exchange, symbol, cache)
+            htf = check_htf_bias(df_4h)
+            order_book = exchange.fetch_order_book(symbol)
+            ticker = exchange.fetch_ticker(symbol)
+            aq = check_asset_quality(
+                symbol,
+                quote_volume_24h=ticker.get("quoteVolume") or 0,
+                order_book=order_book,
+                daily_quote_volume_history=None,
+                listing_age_days=exchange.get_listing_age_days(symbol),
+            )
+            try:
+                levels = cache.level_cache.ensure(exchange, symbol) if getattr(Config, "KEY_LEVELS_ENABLED", False) else None
+            except ExchangeBackoffError:
+                raise
+            except Exception:
+                levels = None
+
+            signal = build_reversal_signal(symbol, det, regime, breadth, aq, htf, levels)
+            log_signal_event(symbol, signal)
+            if signal.get("rejected"):
+                log.info(
+                    f"{symbol}: انعكاس مرفوض -> {signal.get('reason')} "
+                    f"{(signal.get('hard_gates') or {}).get('failed')}"
+                )
+                continue
+
+            rv = signal["reversal"]
+            log.info(f"{symbol}: 🔄 إشارة انعكاس HIGH RISK -- drop={rv['drop_atr']} ATR vol={rv['volume_ratio']}x")
+            msg_id = notifier.send_signal(signal)
+            state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
+            if msg_id is not None:
+                saved = add_trade({
+                    "symbol": symbol,
+                    "entry": signal["entry"], "sl": signal["sl"],
+                    "tp1": signal["tp1"], "tp2": signal["tp2"], "tp3": signal.get("tp3"),
+                    "message_id": msg_id,
+                    "start_candle_ts": str(df_15m.index[-1]),
+                })
+                if not saved:
+                    notifier.send_text(
+                        notifier.state_chat_id,
+                        f"⚠️ {symbol}: لم تُحفظ الصفقة في Neon -- لن تصل تنبيهات TP/SL لهذه الإشارة.",
+                    )
+        except ExchangeBackoffError:
+            raise
+        except Exception as e:
+            log.warning(f"{symbol}: خطأ في مسار الانعكاس ({e})")
+          
 def _log_regime_if_due(regime: dict, breadth: dict, cache: RuntimeCache) -> None:
     now = time.time()
     if now - cache.last_regime_log_ts >= REGIME_LOG_INTERVAL_SECONDS:
@@ -569,6 +633,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
         if macro_blocked:
             log.info("بيئة السوق معاكسة -- يستمر المسح وستُصنَّف الإشارات HIGH RISK.")
         scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache)
+        scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime, breadth, cache)
       
     # تحديث الحالة المخزنة للرد على الأوامر
     pending_count = len(state.data.get("pending_setups", {}))
