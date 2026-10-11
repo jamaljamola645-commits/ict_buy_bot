@@ -408,7 +408,7 @@ def _candle_snapshot(df_15m, idx) -> dict | None:
     }
 
 
-def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache) -> None:
+def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache=None) -> None:
     for symbol in universe:
         if state.is_in_cooldown(symbol):
             continue
@@ -424,6 +424,7 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache) -> No
                 skip_fn=lambda sw, _s=symbol: state.is_same_setup_recently_expired(
                     _s, sw.get("swing_low"), sw.get("sweep_low")
                 ),
+                key_levels=(cache.level_cache.get(symbol) if cache is not None else None),
             )
             if not detection or not isinstance(detection, dict):
                 continue
@@ -485,6 +486,7 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache) -> No
                 "displacement_candle": _candle_snapshot(df_15m, disp_idx),
                 "zone_origin_candle": _candle_snapshot(df_15m, origin_idx),
                 "isolation_check_lows": isolation_check_lows,
+                "sweep_key_level": sw.get("key_level"),
             }
             log_setup_event(symbol, "NEW", setup, extra=extra)
 
@@ -566,7 +568,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     else:
         if macro_blocked:
             log.info("بيئة السوق معاكسة -- يستمر المسح وستُصنَّف الإشارات HIGH RISK.")
-        scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache)
+        scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache)
       
     # تحديث الحالة المخزنة للرد على الأوامر
     pending_count = len(state.data.get("pending_setups", {}))
