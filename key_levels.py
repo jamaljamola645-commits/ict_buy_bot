@@ -16,6 +16,8 @@ key_levels.py
   2) zone_level_context  : هل منطقة الدخول قريبة من قاع/دعم مهم؟ (للتسجيل + رسالة الإشارة)
   3) levels_reached      : هل وصل السعر إلى مستوى؟
   4) run_level_alerts    : تنبيهات وصول السعر لقمة/قاع تاريخي أو أسبوعي/شهري.
+  5) iter_key_level_sweeps : (المرحلة 2) Sweep لقاع رئيسي من الفريمات الكبيرة + استعادة.
+  6) historical_low_status : (المرحلة 2) هل يشكّل الـSweep قاعًا تاريخيًا؟
 
 كل المعاملات تُقرأ من Config عبر getattr بقيم افتراضية، فلا يتعطل الملف إن نقص مفتاح.
 """
@@ -384,3 +386,125 @@ def run_level_alerts(exchange, state, notifier, universe, cache: KeyLevelsCache)
             state.mark_level_alerted(key, cooldown_min)
             sent += 1
     return sent
+
+
+# ----------------------------------------------------------------------
+# 6) المرحلة 2: Sweep على قيعان الفريمات الكبيرة
+# ----------------------------------------------------------------------
+_DEFAULT_SWEEP_LABELS = {"ATL", "PML", "PWL", "PDL", "W_SUP", "W_LOW", "D_SUP"}
+
+
+def iter_key_level_sweeps(df_15m, atr14, levels):
+    """
+    يولّد Sweeps (بنفس شكل liquidity_sweep.iter_liquidity_sweeps) لمستويات قاع رئيسية:
+      شمعة 15M يكسر low فيها المستوى، ثم إغلاق فوقه + هامش خلال SWEEP_MAX_RECLAIM_CANDLES.
+    شروط الصلاحية:
+      - شمعة الكسر ضمن آخر SWEEP_RECENCY_CANDLES شمعة.
+      - المستوى لم يُكسَر بإغلاق قبلها (ضمن KEY_LEVEL_SWEEP_PRIOR_CANDLES) -> Sweep نظيف.
+      - SWEEP_MIN_ATR <= الاختراق <= KEY_LEVEL_SWEEP_MAX_ATR.
+    swing_idx = None (المستوى ليس شمعة 15M)، وتُضاف "key_level" و"source".
+    المستويات الأعلى وزنًا أولًا.
+    """
+    if not _cfg("KEY_LEVEL_SWEEP_ENABLED", True) or not levels:
+        return
+    if df_15m is None or len(df_15m) == 0 or atr14 is None or len(atr14) == 0:
+        return
+
+    labels = _cfg("KEY_LEVEL_SWEEP_LABELS", _DEFAULT_SWEEP_LABELS)
+    n = len(df_15m)
+    recency = _cfg("SWEEP_RECENCY_CANDLES", 8)
+    prior = _cfg("KEY_LEVEL_SWEEP_PRIOR_CANDLES", 8)
+    max_reclaim = _cfg("SWEEP_MAX_RECLAIM_CANDLES", 3)
+    min_pen = _cfg("SWEEP_MIN_ATR", 0.20)
+    max_pen = _cfg("KEY_LEVEL_SWEEP_MAX_ATR", 1.5)
+    buf = _cfg("SWEEP_RECLAIM_BUFFER_ATR", 0.05)
+
+    lows = df_15m["low"].to_numpy(dtype=float)
+    closes = df_15m["close"].to_numpy(dtype=float)
+    atrs = atr14.to_numpy(dtype=float)
+
+    cands = [
+        lv for lv in levels
+        if lv["kind"] == "low" and (lv["label"] in labels or any(a in labels for a in lv.get("also", [])))
+    ]
+    cands.sort(key=lambda lv: -lv["weight"])
+    start = max(1, n - recency)
+
+    for lv in cands:
+        p = lv["price"]
+        for i in range(start, n):
+            if not (lows[i] < p):
+                continue
+            w0 = max(0, i - prior)
+            if i > w0 and closes[w0:i].min() < p:
+                break                               # كُسر المستوى سابقًا بإغلاق: ليس Sweep نظيفًا
+            atr_i = atrs[i]
+            if not (atr_i == atr_i) or atr_i <= 0:
+                break
+            for r in range(i, min(n - 1, i + max_reclaim) + 1):
+                atr_r = atrs[r] if (atrs[r] == atrs[r] and atrs[r] > 0) else atr_i
+                if closes[r] > p + buf * atr_r:
+                    sweep_low = float(lows[i: r + 1].min())
+                    pen_atr = (p - sweep_low) / atr_i
+                    if min_pen <= pen_atr <= max_pen:
+                        yield {
+                            "swing_idx": None,
+                            "swing_low": float(p),
+                            "sweep_idx": int(i),
+                            "reclaim_idx": int(r),
+                            "sweep_low": sweep_low,
+                            "penetration_atr": float(pen_atr),
+                            "source": "key_level",
+                            "key_level": {
+                                "label": lv["label"], "tf": lv["tf"], "price": float(p),
+                                "weight": lv["weight"], "also": lv.get("also", []),
+                            },
+                        }
+                    break
+            break                                   # أول كسر لهذا المستوى عولج
+
+
+def describe_key_sweep_ar(sweep: dict | None) -> str:
+    kl = (sweep or {}).get("key_level")
+    if not kl:
+        return ""
+    return (
+        f"🎯 Sweep لمستوى {LABEL_AR.get(kl['label'], kl['label'])} "
+        f"({TF_AR.get(kl['tf'], kl['tf'])}) عند {_fmt(kl['price'])}"
+    )
+
+
+# ----------------------------------------------------------------------
+# 7) المرحلة 2: هل تشكّل العملة قاعًا تاريخيًا؟
+# ----------------------------------------------------------------------
+def historical_low_status(levels, sweep_low, atr_val=None) -> dict | None:
+    """
+    قاع الـSweep عند القاع التاريخي (ATL) أو دونه أو ضمن HIST_LOW_TOL_PCT فوقه.
+      new_low : sweep_low <= ATL (قاع تاريخي جديد)
+      near    : أعلى من ATL بحد أقصى HIST_LOW_TOL_PCT
+    يُرجع None إن لم يتحقق (أو لا يوجد ATL لقصر التاريخ).
+    """
+    if not levels or sweep_low is None:
+        return None
+    atl = next((lv for lv in levels if lv["label"] == "ATL" or "ATL" in lv.get("also", [])), None)
+    if not atl:
+        return None
+    p = atl["price"]
+    tol = _cfg("HIST_LOW_TOL_PCT", 1.0) / 100.0
+    if sweep_low > p * (1 + tol):
+        return None
+    return {
+        "is_historical_low": True,
+        "status": "new_low" if sweep_low <= p else "near",
+        "atl": float(p),
+        "sweep_low": float(sweep_low),
+        "dist_pct": round((sweep_low - p) / p * 100.0, 3),
+    }
+
+
+def describe_historical_low_ar(h: dict | None) -> str:
+    if not h or not h.get("is_historical_low"):
+        return ""
+    if h["status"] == "new_low":
+        return f"⭐ العملة سجّلت قاعًا تاريخيًا جديدًا (القاع السابق {_fmt(h['atl'])})"
+    return f"⭐ العملة تشكّل قاعًا قرب القاع التاريخي {_fmt(h['atl'])} (يبعد {h['dist_pct']:+.2f}%)"
