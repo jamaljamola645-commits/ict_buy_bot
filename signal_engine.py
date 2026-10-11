@@ -18,7 +18,10 @@ from indicators import atr
 from liquidity_sweep import iter_liquidity_sweeps
 from displacement import find_displacement
 from entry_zones import find_entry_zone
-from key_levels import zone_level_context, describe_context_ar
+from key_levels import (
+    zone_level_context, describe_context_ar,
+    historical_low_status, describe_historical_low_ar, describe_key_sweep_ar,
+)
 from risk_engine import (
     find_opposing_liquidity, compute_fib_targets,
     compute_blended_net_rr, compute_cost_r,
@@ -38,7 +41,7 @@ from scoring import (
 )
 
 
-def scan_symbol_for_new_setup(df_15m, df_1h=None, skip_fn=None) -> dict | None:
+def scan_symbol_for_new_setup(df_15m, df_1h=None, skip_fn=None, key_levels=None) -> dict | None:
     if df_15m is None or df_15m.empty:
         return None
     atr14 = atr(df_15m, 14)
@@ -46,7 +49,7 @@ def scan_symbol_for_new_setup(df_15m, df_1h=None, skip_fn=None) -> dict | None:
         return None
 
     n = len(df_15m)
-    for sweep in iter_liquidity_sweeps(df_15m, atr14):
+    for sweep in iter_liquidity_sweeps(df_15m, atr14, key_levels=key_levels):
         if skip_fn is not None and skip_fn(sweep):
             continue
 
@@ -229,6 +232,11 @@ def build_signal(
         if (Config.KEY_LEVELS_ENABLED and key_levels) else None
     )
 
+    hist_low = (
+        historical_low_status(key_levels, sweep.get("sweep_low"), atr_val)
+        if (Config.KEY_LEVELS_ENABLED and key_levels) else None
+    )
+
     components = {
         "market_regime": score_market_regime(regime, breadth),
         "htf_trend": score_htf_trend(htf_bias),
@@ -303,5 +311,9 @@ def build_signal(
         "confirmation_method": confirmation.get("method"),
         "key_level_context": kl_ctx,
         "key_level_note": describe_context_ar(kl_ctx),
+        "historical_low": hist_low,
+        "historical_low_note": describe_historical_low_ar(hist_low),
+        "sweep_key_level": sweep.get("key_level"),
+        "sweep_key_level_note": describe_key_sweep_ar(sweep),
 
     }
