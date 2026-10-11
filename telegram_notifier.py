@@ -133,10 +133,18 @@ class TelegramNotifier:
         kl_line = f"{s['key_level_note']}\n" if s.get("key_level_note") else ""
         sweep_kl_line = f"{s['sweep_key_level_note']}\n" if s.get("sweep_key_level_note") else ""
         hist_line = f"{s['historical_low_note']}\n" if s.get("historical_low_note") else ""
+        limit_note = ""
+        if s.get("entry_is_limit") and s.get("market_price"):
+            _gap = (s["market_price"] / s["entry"] - 1) * 100
+            limit_note = (
+                f"السعر الحالي: {s['market_price']:.6f} (أعلى من الدخول بـ {_gap:.2f}%)\n"
+                "↳ أدخل فقط إذا عاد السعر لمستوى الدخول، ولا تلاحق السعر.\n"
+            )
         return (
             f"{risk_header}{rating_emoji} {title} — {s['symbol']}\n"
             f"التقييم: {s['rating']} ({s['score']}/100)\n\n"
             f"Entry: {s['entry']:.6f}\n"
+            f"{limit_note}"
             f"{zone_entry_line}"
             f"{trigger_line}"
             f"Stop Loss: {s['sl']:.6f}\n"
