@@ -386,6 +386,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                         "tp1": signal["tp1"], "tp2": signal["tp2"], "tp3": signal.get("tp3"),
                         "message_id": msg_id,
                         "start_candle_ts": str(df_15m.index[-1]),   # تُفحص الشموع الأحدث منها فقط
+                        "entry_is_limit": signal.get("entry_is_limit"),
                     })
                     if not saved:
                         notifier.send_text(
