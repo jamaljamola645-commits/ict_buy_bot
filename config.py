@@ -310,6 +310,13 @@ class Config:
     LEVEL_ALERT_BEYOND_PCT = 1.5             # أو تجاوزه حتى 1.5%
     LEVEL_ALERT_COOLDOWN_HOURS = 12
     LEVEL_ALERTS_MAX_PER_CYCLE = 5
+    # === المرحلة 2: Sweep المستويات الكبيرة ===
+    KEY_LEVEL_SWEEP_ENABLED = True
+    KEY_LEVEL_SWEEP_LABELS = {"ATL", "PML", "PWL", "PDL", "W_SUP", "W_LOW", "D_SUP"}
+    KEY_LEVEL_SWEEP_MAX_ATR = 1.5          # أقصى عمق اختراق (أوسع من 1.0 الخاص بالـSwing لأن سيولة الفريمات الكبيرة أعمق)
+    KEY_LEVEL_SWEEP_PRIOR_CANDLES = 8      # المستوى لا يجوز أن يكون مكسورًا بإغلاق قبل الـSweep
+    HIST_LOW_TOL_PCT = 1.0                 # "قاع تاريخي" = ضمن 1% فوق ATL أو دونه
+    
     LEVEL_ALERT_LABELS = {"ATH", "ATL", "PWH", "PWL", "PMH", "PML"}
     SL_BREACH_RECOVERY_ENABLED = True       # بدل إلغاء فوري عند كسر الستوب/قاع الـSweep
     SL_BREACH_MAX_DEPTH_ATR = 1.5           # أقصى عمق تحت الستوب القديم (بالـATR)، أعمق = انهيار -> إلغاء
