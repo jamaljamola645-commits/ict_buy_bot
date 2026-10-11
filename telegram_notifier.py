@@ -130,6 +130,8 @@ class TelegramNotifier:
         zone_entry_line = f"Zone entry: {s['setup_entry_price']:.6f}\n" if s.get("setup_entry_price") else ""
         trigger_line = f"Trigger: {s.get('confirmation_method') or 'N/A'}\n"
         kl_line = f"{s['key_level_note']}\n" if s.get("key_level_note") else ""
+        sweep_kl_line = f"{s['sweep_key_level_note']}\n" if s.get("sweep_key_level_note") else ""
+        hist_line = f"{s['historical_low_note']}\n" if s.get("historical_low_note") else ""
         return (
             f"{risk_header}{rating_emoji} {title} — {s['symbol']}\n"
             f"التقييم: {s['rating']} ({s['score']}/100)\n\n"
@@ -147,6 +149,8 @@ class TelegramNotifier:
             f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
             f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
             f"{kl_line}"
+            f"{sweep_kl_line}"
+            f"{hist_line}"
             f"Sweep penetration: {TelegramNotifier._fmt(s.get('sweep_penetration_atr'))} ATR\n"
             f"Displacement body: {TelegramNotifier._fmt(s.get('displacement_body_atr'))} ATR\n"
             f"RVOL: {TelegramNotifier._fmt(s.get('rvol'))}\n"
@@ -160,6 +164,10 @@ class TelegramNotifier:
     # ------------------------------------------------------------------
     def send_new_setup(self, symbol: str, setup, sweep: dict | None = None, displacement: dict | None = None) -> bool:
         extra = ""
+        if sweep and sweep.get("key_level"):
+            from key_levels import describe_key_sweep_ar
+            extra += "\n" + describe_key_sweep_ar(sweep)
+                    
         if sweep and displacement:
             extra = (
                 f"\nSweep: {sweep.get('penetration_atr', 0):.2f} ATR | "
