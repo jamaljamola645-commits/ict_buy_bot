@@ -175,6 +175,14 @@ class StateStore:
             del d[k]
         d[key] = now + cooldown_minutes * 60
         self.save()
+
+        # ---- Reversal dedup: آخر شمعة رفض عُولجت لكل رمز ----
+    def was_reversal_seen(self, symbol: str, candle_ts: str) -> bool:
+        return self.data.get("reversal_seen", {}).get(symbol) == candle_ts
+
+    def mark_reversal_seen(self, symbol: str, candle_ts: str) -> None:
+        self.data.setdefault("reversal_seen", {})[symbol] = candle_ts
+        self.save()
       
     def is_same_setup_recently_expired(self, symbol: str, swing_low: float, sweep_low: float) -> bool:
         entry = self.data.get("recently_expired", {}).get(symbol)
