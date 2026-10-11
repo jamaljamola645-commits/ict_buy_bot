@@ -84,6 +84,20 @@ class TelegramNotifier:
         else:
             text = f"🛑 {symbol}: ضُرب وقف الخسارة\nالسعر: {sl_price:.6f}"
         return self._send(self.signal_chat_id, text, reply_to_id) is not None
+
+    def send_entry_filled(self, symbol: str, price: float, reply_to_id: Optional[int]) -> bool:
+        text = f"✅ {symbol}: عاد السعر إلى مستوى الدخول ({price:.6f}) -- الصفقة مفعّلة"
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+
+    def send_signal_missed(self, symbol: str, tp1_price: float, reply_to_id: Optional[int]) -> bool:
+        text = (f"⏭️ {symbol}: فاتت الفرصة -- بلغ السعر TP1 ({tp1_price:.6f}) "
+                "دون أن يعود لمستوى الدخول. لا تدخل الآن.")
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+
+    def send_signal_unfilled_expired(self, symbol: str, entry_price: float, reply_to_id: Optional[int]) -> bool:
+        text = f"⌛ {symbol}: انتهت صلاحية الإشارة دون أن يعود السعر لمستوى الدخول ({entry_price:.6f})."
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+        
                         
     @staticmethod
     def _fmt(v, spec: str = ".2f", na: str = "N/A") -> str:
