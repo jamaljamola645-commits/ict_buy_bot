@@ -342,3 +342,4 @@ class Config:
     CHASE_BLOCKS_CONFIRMATION = False        # False: ابتعاد السعر لا يحجب التأكيد (الإشارة تحمل سعر دخول Limit)
     SIGNAL_ENTRY_ZONE_RATIO = 0.75           # سعر الدخول في الإشارة: 75% من عرض المنطقة (0.5 = المنتصف، 1.0 = السقف)
     SL_BREACH_ALLOW_FULL_RECLAIM = True      # بعد اختراق الستوب: الاستعادة الكاملة فوق سقف المنطقة تكفي بدل الحجم فقط
+    SIGNAL_UNFILLED_EXPIRY_HOURS = 24    # انتهاء صلاحية إشارة Limit لم يُلمس دخولها (0 = بلا انتهاء)
