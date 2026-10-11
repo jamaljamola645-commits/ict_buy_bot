@@ -61,10 +61,12 @@ CREATE TABLE IF NOT EXISTS trade_alerts (
     attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_trade_alerts_status ON trade_alerts (status);
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS filled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS fill_ts TEXT;
 """
 
 _schema_ready = False
-_UPDATABLE = {"tp1_hit", "tp2_hit", "tp3_hit", "last_candle_ts", "status", "closed_reason"}
+_UPDATABLE = {"tp1_hit", "tp2_hit", "tp3_hit", "last_candle_ts", "status", "closed_reason", "filled", "fill_ts"}
 _MAX_ALERT_ATTEMPTS = 60   # ~60 دورة (≈ ساعة) ثم يُعلَّم FAILED ويُسجَّل خطأ
 
 
@@ -101,10 +103,10 @@ def add_trade(t: dict) -> bool:
     def _ins(cur):
         cur.execute(
             """INSERT INTO active_trades
-                   (symbol, entry, sl, tp1, tp2, tp3, message_id, start_candle_ts)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                   (symbol, entry, sl, tp1, tp2, tp3, message_id, start_candle_ts, filled)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (t["symbol"], t["entry"], t["sl"], t["tp1"], t["tp2"], t.get("tp3"),
-             t.get("message_id"), t["start_candle_ts"]),
+             t.get("message_id"), t["start_candle_ts"], not bool(t.get("entry_is_limit"))),
         )
     try:
         _db(_ins)
@@ -181,12 +183,38 @@ def _process_candles(t: dict, candles) -> None:
     if t.get("tp3") is not None:
         levels.append(("TP3", float(t["tp3"]), "tp3_hit"))
     flags = {k: bool(t.get(k)) for _, _, k in levels}
+    filled = bool(t.get("filled", True))     # False = إشارة بسعر دخول Limit لم يُلمس بعد
     last_ts = None
 
     for ts, row in candles.iterrows():
         last_ts = str(ts)
         high, low = float(row["high"]), float(row["low"])
 
+        # ---- إشارة Limit لم تُملأ بعد ----
+        if not filled:
+            if low <= entry:
+                # عاد السعر لمستوى الدخول: الصفقة مفعّلة. في شمعة التنفيذ لا تُحتسب الأهداف
+                # (ترتيب الحركة داخل الشمعة مجهول)، ويُعتمد الوقف إن لُمس (الأحوط).
+                stopped = low <= sl
+                fields = {"filled": True, "fill_ts": last_ts, "last_candle_ts": last_ts}
+                alerts = [{"kind": "FILL", "price": entry}]
+                if stopped:
+                    fields.update(status="CLOSED", closed_reason="SL")
+                    alerts.append({"kind": "SL", "price": sl, "breakeven": False})
+                if not _apply(t, fields, alerts):
+                    return   # لم يُحفظ شيء: تُعاد معالجة هذه الشمعة في الدورة القادمة
+                if stopped:
+                    return
+                filled = True
+                continue
+            if high >= float(t["tp1"]):
+                # بلغ السعر TP1 دون أن يعود لمستوى الدخول: الفرصة فاتت
+                _apply(t, {"status": "CLOSED", "closed_reason": "MISSED", "last_candle_ts": last_ts},
+                       [{"kind": "MISSED", "price": float(t["tp1"])}])
+                return
+            continue
+
+        # ---- صفقة مفعّلة (المنطق السابق كما هو) ----
         # الوقف الساري في بداية الشمعة: بعد TP1 ينتقل للدخول (BE) إن كان مفعّلًا.
         # شمعة تلمس الوقف والهدف معًا: يُعتمد الوقف أولًا (الأحوط).
         be_active = be_mode and flags["tp1_hit"]
@@ -219,9 +247,20 @@ def _process_candles(t: dict, candles) -> None:
         if finished:
             return
 
+    # ---- انتهاء صلاحية إشارة Limit التي لم تُملأ ----
+    if not filled:
+        hours = float(getattr(Config, "SIGNAL_UNFILLED_EXPIRY_HOURS", 24))
+        if hours > 0 and t.get("created_at") is not None:
+            age_h = (pd.Timestamp.now(tz="UTC") - _to_utc(t["created_at"])).total_seconds() / 3600.0
+            if age_h > hours:
+                fields = {"status": "CLOSED", "closed_reason": "UNFILLED_EXPIRED"}
+                if last_ts is not None:
+                    fields["last_candle_ts"] = last_ts
+                _apply(t, fields, [{"kind": "UNFILLED_EXPIRED", "price": entry}])
+                return
+
     if last_ts is not None:
         _apply(t, {"last_candle_ts": last_ts})
-
 
 def _scan_open_trades(exchange) -> None:
     trades = open_trades()
@@ -237,9 +276,8 @@ def _scan_open_trades(exchange) -> None:
                 log.warning(f"{symbol}: فجوة {missing} شمعة تتجاوز حد Binance (1000) -- قد تفوت شموع قديمة.")
             df = exchange.fetch_ohlcv_df(symbol, "15m", limit=min(1000, max(5, missing)))
             new = _closed_candles_after(df, after_ts)
-            if new.empty:
-                continue
-            _process_candles(t, new)
+            _process_candles(t, new)   # حتى بلا شموع جديدة: يفحص انتهاء صلاحية إشارات Limit غير المملوءة
+       
         except ExchangeBackoffError:
             raise
         except Exception as e:
@@ -284,6 +322,12 @@ def flush_pending_alerts(notifier) -> None:
             continue
         if a["kind"] == "TP":
             ok = notifier.send_tp_hit(a["symbol"], a["level"], a["price"], a["reply_to"], note=a["note"] or "")
+        elif a["kind"] == "FILL":
+            ok = notifier.send_entry_filled(a["symbol"], a["price"], a["reply_to"])
+        elif a["kind"] == "MISSED":
+            ok = notifier.send_signal_missed(a["symbol"], a["price"], a["reply_to"])
+        elif a["kind"] == "UNFILLED_EXPIRED":
+            ok = notifier.send_signal_unfilled_expired(a["symbol"], a["price"], a["reply_to"])
         else:
             ok = notifier.send_sl_hit(a["symbol"], a["price"], a["reply_to"], breakeven=bool(a["breakeven"]))
         if ok:
