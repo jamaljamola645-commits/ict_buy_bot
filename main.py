@@ -84,7 +84,7 @@ from market_breadth import compute_market_breadth
 from asset_quality import check_asset_quality
 from htf_bias import check_htf_bias
 from signal_engine import scan_symbol_for_new_setup, build_signal
-from entry_engine import create_pending_setup, evaluate_pending_setup, evaluate_with_catchup
+from entry_engine import create_pending_setup, evaluate_pending_setup, evaluate_with_catchup, signal_limit_entry
 from key_levels import KeyLevelsCache, run_level_alerts
 from reversal import detect_reversal_candle, build_reversal_signal
 
@@ -114,7 +114,7 @@ CANCEL_REASONS_AR = {
 }
 EXPIRE_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر إلى منطقة الدخول خلال المدة المسموحة",
-    "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد (لا Rejection Wick ولا Micro MSS ولا CVD) قبل انتهاء الصلاحية",
+    "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد ((لم يُرصد تأكيد صالح اجتاز بوابة الشمعة)) قبل انتهاء الصلاحية",
     "zone_broken_no_reclaim_in_window": "اخترق السعر المنطقة ولم يستعدها خلال نافذة الارتداد",
 }
 REJECTION_REASONS_AR = {
@@ -190,6 +190,15 @@ def get_or_refresh_breadth(exchange, universe: list[str], cache: RuntimeCache) -
 
 _reported_errors: set = set()
 
+def _blocked_summary_ar(setup) -> str:
+    """آخر تأكيدات رُصدت لكن حجبتها بوابة الشمعة (لرسائل الانتهاء/التمديد)."""
+    snap = setup.detection_snapshot if isinstance(setup.detection_snapshot, dict) else {}
+    rec = snap.get("_blocked") or []
+    if not rec:
+        return ""
+    lines = [f"• {r['ts'][11:16]} {r.get('method')}: {'+'.join(r.get('reasons') or [])}" for r in rec[-3:]]
+    return "\nتأكيدات رُصدت لكن حجبتها بوابة الشمعة:\n" + "\n".join(lines)
+  
 def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache: RuntimeCache) -> None:
     """يمرّ على كل الـpending setups الحالية ويقرر: TRIGGER / CANCEL / EXPIRE / WAIT."""
     for symbol, setup in state.all_pending_setups().items():
@@ -233,7 +242,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 log.info(f"{symbol}: setup دخل مراقبة ثانوية ({reason_ar})")
                 state.update_pending_setup(setup)
                 log_setup_event(symbol, "SECONDARY_WATCH_ENTER", setup, reason=result["reason"])
-                notifier.send_secondary_watch(symbol, reason_ar) 
+                notifier.send_secondary_watch(symbol, reason_ar + _blocked_summary_ar(setup)) 
                 continue
 
             if result["action"] in ("CANCEL", "EXPIRE"):
@@ -245,7 +254,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     notifier.send_cancel(symbol, reason_ar)
                 else:
                     reason_ar = EXPIRE_REASONS_AR.get(result["reason"], result["reason"])
-                    notifier.send_expire(symbol, reason_ar)
+                    notifier.send_expire(symbol, reason_ar + _blocked_summary_ar(setup))
                     state.mark_setup_expired(
                         symbol, setup.swing_low, setup.sweep_low,
                         Config.EXPIRED_SETUP_REDETECT_COOLDOWN_MINUTES,
@@ -328,7 +337,8 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                   
                 _rec = (result.get("confirmation") or {}).get("sl_recovery") or {}
                 trade_sl = float(_rec.get("new_sl", setup.sl)) 
-                live_entry = float(df_15m["close"].iloc[-1])   # السعر القابل للتنفيذ الآن
+                market_price = float(df_15m["close"].iloc[-1])
+                live_entry = min(market_price, signal_limit_entry(setup))   # الإشارة تحمل سعر دخول Limit داخل المنطقة؛ لا مطاردة
                 signal = build_signal(
                     symbol=symbol,
                     entry=live_entry,
@@ -347,6 +357,8 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     key_levels=_levels,
                 )
                 signal["setup_entry_price"] = setup.entry_price
+                signal["market_price"] = market_price
+                signal["entry_is_limit"] = bool(market_price > live_entry * 1.0005)
                 log_signal_event(symbol, signal) 
 
                 state.remove_pending_setup(symbol)
