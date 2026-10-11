@@ -67,7 +67,8 @@ class TelegramNotifier:
     # ------------------------------------------------------------------
     def send_signal(self, signal: dict) -> Optional[int]:
         """يُرجع message_id لرسالة التوصية (لاستخدامه كـ reply لاحقًا)."""
-        return self._send(self.signal_chat_id, self._format_signal(signal))
+        text = self._format_reversal(signal) if signal.get("is_reversal") else self._format_signal(signal)
+        return self._send(self.signal_chat_id, text)
 
     def send_tp_hit(self, symbol: str, tp_level: str, tp_price: float,
                     reply_to_id: Optional[int], note: str = "") -> bool:
@@ -158,7 +159,36 @@ class TelegramNotifier:
             f"⚠️ إشارة بحثية آلية وفق مواصفات استراتيجية غير مُثبتة الربحية بعد "
             f"(تتطلب Backtest/Walk-Forward قبل التداول الحقيقي)."
         )
-
+    @staticmethod
+    def _format_reversal(s: dict) -> str:
+        """رسالة إشارة الانعكاس بعد هبوط حاد (HIGH RISK دائمًا)."""
+        fm = TelegramNotifier._fmt
+        r = s.get("reversal") or {}
+        macro = "، ".join(_MACRO_WARNING_AR.get(w, w) for w in (s.get("macro_warnings") or []))
+        macro_line = f"⚠️ بيئة السوق العامة معاكسة: {macro}\n" if macro else ""
+        htf_line = "" if s.get("htf_trend_ok") else "⚠️ ضد اتجاه 4H: الانعكاس عكس الاتجاه الأكبر.\n"
+        tp3_line = f"TP3 (ارتداد 61.8%): {s['tp3']:.6f}\n" if s.get("tp3") else ""
+        kl_line = f"{s['key_level_note']}\n" if s.get("key_level_note") else ""
+        hist_line = f"{s['historical_low_note']}\n" if s.get("historical_low_note") else ""
+        wick_pct = (r.get("wick_ratio") or 0) * 100
+        return (
+            "🚨 إشارة عالية الخطورة (HIGH RISK) 🚨\n"
+            f"🔄 REVERSAL BUY — {s['symbol']}\n"
+            "انعكاس محتمل بعد هبوط حاد: شمعة رفض بذيل سفلي طويل وحجم غير معتاد.\n"
+            "الدخول عند إغلاق شمعة الرفض بلا تأكيد إضافي -- القرار على مسؤوليتك.\n\n"
+            f"Entry: {s['entry']:.6f}\n"
+            f"Stop Loss: {s['sl']:.6f} (المخاطرة {fm(s.get('risk_pct'))}%)\n"
+            f"TP1 (ارتداد 38.2% من الهبوط، حد أدنى 1R، إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
+            f"TP2 (ارتداد 50%، حد أدنى 2R): {s['tp2']:.6f}\n"
+            f"{tp3_line}\n"
+            f"Blended Net RR (بعد التكاليف): {fm(s.get('net_rr'))}\n\n"
+            f"الهبوط: {fm(r.get('drop_atr'), '.1f')} ATR ({fm(r.get('drop_pct'))}%)\n"
+            f"الذيل السفلي: {wick_pct:.0f}% من الشمعة ({fm(r.get('wick_atr'))} ATR)\n"
+            f"الحجم: {fm(r.get('volume_ratio'))}× المعتاد\n"
+            f"{kl_line}{hist_line}{macro_line}{htf_line}"
+            f"BTC Regime: {s.get('btc_regime_status')} | Market Breadth: {fm(s.get('breadth_pct'), '.1f')}%\n\n"
+            "⚠️ إشارة بحثية آلية غير مُثبتة الربحية (تتطلب Backtest قبل التداول الحقيقي)."
+        )
     # ------------------------------------------------------------------
     # 🆕 setup جديد (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
