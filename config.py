@@ -338,3 +338,7 @@ class Config:
     REVERSAL_TP1_RETR = 0.382
     REVERSAL_TP2_RETR = 0.50
     REVERSAL_TP3_RETR = 0.618
+    BEARISH_OK_IF_CLOSE_ABOVE_ZONE = True    # شمعة حمراء تُقبل إن لمست المنطقة وأغلقت فوق حدها العلوي كاملًا
+    CHASE_BLOCKS_CONFIRMATION = False        # False: ابتعاد السعر لا يحجب التأكيد (الإشارة تحمل سعر دخول Limit)
+    SIGNAL_ENTRY_ZONE_RATIO = 0.75           # سعر الدخول في الإشارة: 75% من عرض المنطقة (0.5 = المنتصف، 1.0 = السقف)
+    SL_BREACH_ALLOW_FULL_RECLAIM = True      # بعد اختراق الستوب: الاستعادة الكاملة فوق سقف المنطقة تكفي بدل الحجم فقط
