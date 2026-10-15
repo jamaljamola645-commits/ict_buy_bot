@@ -343,3 +343,7 @@ class Config:
     SIGNAL_ENTRY_ZONE_RATIO = 0.75           # سعر الدخول في الإشارة: 75% من عرض المنطقة (0.5 = المنتصف، 1.0 = السقف)
     SL_BREACH_ALLOW_FULL_RECLAIM = True      # بعد اختراق الستوب: الاستعادة الكاملة فوق سقف المنطقة تكفي بدل الحجم فقط
     SIGNAL_UNFILLED_EXPIRY_HOURS = 24    # انتهاء صلاحية إشارة Limit لم يُلمس دخولها (0 = بلا انتهاء)
+    LEVEL_ALERT_DIRECTIONAL = True          # القمة: تنبيه عند الصعود إليها | القاع: عند الهبوط إليه
+    LEVEL_ALERT_DIRECTION_MINUTES = 30      # نافذة قياس الاتجاه (مقارنة بسعر قبل ~30 دقيقة)
+    LEVEL_ALERT_MIN_HISTORY_MINUTES = 10    # أقل تاريخ أسعار لازم قبل أول تنبيه لرمز
+    LEVEL_ALERT_MIN_MOVE_PCT = 0.10         # أقل حركة (%) نحو المستوى ليُعتبر الاقتراب فعليًا
