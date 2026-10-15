@@ -25,6 +25,7 @@ key_levels.py
 from __future__ import annotations
 import logging
 import time
+from collections import deque
 
 import numpy as np
 import pandas as pd
@@ -184,15 +185,22 @@ def build_levels(df_1d, df_1w, df_1m, now: pd.Timestamp | None = None) -> list[d
 # ----------------------------------------------------------------------
 # 2) وصول السعر إلى مستوى
 # ----------------------------------------------------------------------
-def levels_reached(levels, price: float, labels=None, band_pct=None, beyond_pct=None) -> list[dict]:
+def levels_reached(levels, price: float, labels=None, band_pct=None, beyond_pct=None, ref_price=None) -> list[dict]:
     """
     مستوى "وُصل إليه" إذا كان السعر ضمن النطاق [-band, +band] حوله، أو تجاوزه بمسافة
     beyond (كسر/قمة أو قاع جديد). تُرجع [{"level":..,"label":..,"dist_pct":..}] مرتبة بالوزن.
+
+    ref_price (اختياري): سعر مرجعي أقدم لتحديد اتجاه الاقتراب:
+      - القمة تُحتسب فقط إن كان السعر صاعدًا نحوها: المرجع تحتها والسعر الآن أعلى منه
+        بمقدار LEVEL_ALERT_MIN_MOVE_PCT على الأقل.
+      - القاع تُحتسب فقط إن كان السعر هابطًا نحوه: المرجع فوقه والسعر الآن أدنى منه.
+    بدون ref_price لا يُطبَّق شرط الاتجاه (السلوك القديم).
     """
     if not levels or not price:
         return []
     band = (band_pct if band_pct is not None else _cfg("LEVEL_ALERT_BAND_PCT", 0.50)) / 100.0
     beyond = (beyond_pct if beyond_pct is not None else _cfg("LEVEL_ALERT_BEYOND_PCT", 1.5)) / 100.0
+    move = _cfg("LEVEL_ALERT_MIN_MOVE_PCT", 0.10) / 100.0
     out = []
     for lv in levels:
         names = [lv["label"], *lv.get("also", [])]
@@ -203,8 +211,12 @@ def levels_reached(levels, price: float, labels=None, band_pct=None, beyond_pct=
         p = lv["price"]
         if lv["kind"] == "low":
             hit = p * (1 - beyond) <= price <= p * (1 + band)
+            if hit and ref_price is not None:                      # القاع: يهبط السعر نحوه
+                hit = ref_price > p and price <= ref_price * (1 - move)
         else:
             hit = p * (1 - band) <= price <= p * (1 + beyond)
+            if hit and ref_price is not None:                      # القمة: يصعد السعر نحوها
+                hit = ref_price < p and price >= ref_price * (1 + move)
         if hit:
             out.append({"level": lv, "label": names[0], "dist_pct": (price - p) / p * 100.0})
     out.sort(key=lambda x: (-x["level"]["weight"], abs(x["dist_pct"])))
@@ -283,6 +295,31 @@ class KeyLevelsCache:
     def __init__(self):
         self._data: dict[str, dict] = {}
         self._failed: dict[str, float] = {}
+        self._price_hist: dict[str, deque] = {}     # symbol -> deque[(ts, price)] لتحديد اتجاه الاقتراب
+
+    def record_price(self, symbol: str, price: float, now: float | None = None) -> None:
+        now = now or time.time()
+        dq = self._price_hist.setdefault(symbol, deque())
+        dq.append((now, float(price)))
+        horizon = _cfg("LEVEL_ALERT_DIRECTION_MINUTES", 30) * 60 * 2
+        while dq and now - dq[0][0] > horizon:
+            dq.popleft()
+
+    def reference_price(self, symbol: str, now: float | None = None):
+        """
+        أقدم سعر ضمن نافذة LEVEL_ALERT_DIRECTION_MINUTES (مرجع قياس الاتجاه).
+        None إن كان التاريخ أقصر من LEVEL_ALERT_MIN_HISTORY_MINUTES (مثلًا بعد إعادة التشغيل).
+        """
+        dq = self._price_hist.get(symbol)
+        if not dq:
+            return None
+        now = now or time.time()
+        window = _cfg("LEVEL_ALERT_DIRECTION_MINUTES", 30) * 60
+        min_age = _cfg("LEVEL_ALERT_MIN_HISTORY_MINUTES", 10) * 60
+        for ts, p in dq:                           # من الأقدم للأحدث
+            if now - ts <= window:
+                return p if (now - ts) >= min_age else None
+        return None
 
     def get(self, symbol: str):
         e = self._data.get(symbol)
@@ -345,8 +382,9 @@ class KeyLevelsCache:
 def format_level_alert_ar(symbol: str, label: str, lv: dict, price: float, dist_pct: float) -> str:
     emoji = "🔻" if lv["kind"] == "low" else "🔺"
     star = "⭐ " if label in ("ATH", "ATL") else ""
+    how = "هابطًا" if lv["kind"] == "low" else "صاعدًا"
     return (
-        f"{emoji} {star}{symbol}: السعر وصل إلى {LABEL_AR.get(label, label)}\n"
+        f"{emoji} {star}{symbol}: السعر وصل {how} إلى {LABEL_AR.get(label, label)}\n"
         f"المستوى: {_fmt(lv['price'])} | السعر الآن: {_fmt(price)} ({dist_pct:+.2f}%)\n"
         f"الإطار: {TF_AR.get(lv['tf'], lv['tf'])}"
     )
@@ -357,6 +395,8 @@ def run_level_alerts(exchange, state, notifier, universe, cache: KeyLevelsCache)
     يمرّ على الرموز، ويرسل (إلى قروب المتابعة) تنبيهًا عند وصول السعر لمستوى ضمن
     LEVEL_ALERT_LABELS. تنبيه واحد لكل مستوى كل LEVEL_ALERT_COOLDOWN_HOURS،
     وبحد أقصى LEVEL_ALERTS_MAX_PER_CYCLE في الدورة (الأعلى وزنًا أولًا).
+    الاتجاه (LEVEL_ALERT_DIRECTIONAL): القمة يُنبَّه لها عند اقتراب السعر صاعدًا، والقاع عند
+    اقترابه هابطًا (مقارنةً بسعر قبل ~LEVEL_ALERT_DIRECTION_MINUTES دقيقة).
     يعتمد على آخر أسعار مخزَّنة من get_usdt_spot_universe (بلا أي طلب شبكة إضافي).
     """
     if not _cfg("KEY_LEVELS_ENABLED", True):
@@ -364,14 +404,23 @@ def run_level_alerts(exchange, state, notifier, universe, cache: KeyLevelsCache)
     labels = _cfg("LEVEL_ALERT_LABELS", {"ATH", "ATL", "PWH", "PWL", "PMH", "PML"})
     cooldown_min = int(_cfg("LEVEL_ALERT_COOLDOWN_HOURS", 12) * 60)
     max_per_cycle = _cfg("LEVEL_ALERTS_MAX_PER_CYCLE", 5)
+    directional = _cfg("LEVEL_ALERT_DIRECTIONAL", True)
 
     candidates = []
     for symbol in universe:
         price = exchange.get_last_price(symbol)
-        levels = cache.get(symbol)
-        if not price or not levels:
+        if not price:
             continue
-        for hit in levels_reached(levels, price, labels=labels):
+        ref = None
+        if directional:
+            cache.record_price(symbol, price)          # لكل رمز كل دورة، حتى قبل بناء مستوياته
+            ref = cache.reference_price(symbol)
+        levels = cache.get(symbol)
+        if not levels:
+            continue
+        if directional and ref is None:
+            continue                                   # تاريخ أسعار غير كافٍ لتحديد اتجاه الاقتراب
+        for hit in levels_reached(levels, price, labels=labels, ref_price=ref):
             lv = hit["level"]
             key = f"{symbol}|{hit['label']}|{_fmt(lv['price'])}"
             if state.was_level_alerted(key):
