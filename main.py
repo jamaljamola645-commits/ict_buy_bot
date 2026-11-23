@@ -33,8 +33,8 @@ import threading
 import pandas as pd
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from dataclasses import dataclass, field
-from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since
-from trade_tracker import add_trade, check_active_trades, ensure_trades_schema
+from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since, log_buy_event
+from trade_tracker import add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
 # ================================================================
@@ -74,7 +74,7 @@ health_thread.start()
 # ================================================================
 # 2. استيراد مكونات البوت الأساسية
 # ================================================================
-from config import Config
+from config import Config, BuyConfig
 from exchange_client import ExchangeClient, ExchangeBackoffError
 from telegram_notifier import TelegramNotifier
 from state_store import StateStore
@@ -148,6 +148,8 @@ class RuntimeCache:
     last_regime_log_ts: float = 0.0
     prior_breadth_pct: float | None = None  # جديد: آخر breadth_pct استُخدم فعليًا، لتفعيل شرط تدهور الـbreadth ضمن compute_btc_regime
     level_cache: KeyLevelsCache = field(default_factory=KeyLevelsCache)
+    buy_engine: object = None   # محرك Spot Buy المستقل (None = معطّل أو فشل بناؤه؛ SMC يعمل بدونه)
+    btc_1h: object = None       # آخر شموع BTC 1H جلبتها دورة SMC (يعيد المحرك الجديد استخدامها بلا طلب إضافي)
 
 def get_cached_4h(exchange, symbol: str, cache: RuntimeCache):
     """يُعيد بيانات 4H من الكاش إن كانت حديثة بما يكفي، وإلا يجلبها ويحدّث الكاش."""
@@ -574,6 +576,53 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
         except Exception as e:
             log.warning(f"{symbol}: خطأ في مسار الانعكاس ({e})")
           
+def build_buy_engine(exchange, state, notifier, cache: RuntimeCache):
+    """
+    يبني محرك Spot Buy المستقل (buy_strategy/). أي فشل هنا لا يمنع SMC من العمل: يُرجع None.
+    يعيد استخدام: get_cached_4h (كاش 4H)، exchange.fetch_ticker، add_trade/trade_tracker، StateStore (مفتاح مستقل).
+    """
+    if not BuyConfig.ENABLED:
+        log.info("المحرك الجديد (Spot Buy) معطّل (BUY_ENGINE_ENABLED=false).")
+        return None
+    try:
+        from buy_strategy import BuyEngine, ExchangeDataProvider, BuyStateManager, stats as buy_stats
+        provider = ExchangeDataProvider(
+            exchange, BuyConfig, get_4h_fn=lambda sym: get_cached_4h(exchange, sym, cache),
+            btc_symbol=Config.BTC_SYMBOL,
+        )
+        engine = BuyEngine(
+            BuyConfig, BuyStateManager(state, BuyConfig), notifier, provider,
+            # Tickers الدورة الحالية مخزّنة أصلًا في exchange._last_tickers (من get_usdt_spot_universe): بلا طلب لكل رمز.
+            ticker_fn=lambda sym: (getattr(exchange, "_last_tickers", None) or {}).get(sym) or exchange.fetch_ticker(sym),
+            flow_fn=getattr(exchange, "fetch_last_candle_delta", None),   # Taker Buy/Sell لشمعة 15M (تأكيد اختياري؛ يعيد None عند الفشل)
+            rows_fn=lambda: fetch_buy_trades(days=8),
+            add_trade_fn=add_trade,
+            log_event_fn=log_buy_event,
+            reraise=(ExchangeBackoffError,),
+            btc_symbol=Config.BTC_SYMBOL,
+        )
+        notifier.buy_stats_fn = lambda: buy_stats.format_report(fetch_buy_trades(days=None), BuyConfig)
+        log.info("✅ تم تفعيل محرك Spot Buy المستقل بالتوازي مع SMC.")
+        return engine
+    except Exception as e:
+        log.exception(f"تعذّر بناء محرك Spot Buy ({e}) -- يستمر SMC بدونه.")
+        return None
+
+
+def run_buy_engine_safely(cache: RuntimeCache, universe, regime, breadth, df_15m_cache) -> None:
+    """يشغّل المحرك الجديد معزولًا: لا يوقف SMC مهما حدث فيه (والعكس صحيح)."""
+    engine = cache.buy_engine
+    if engine is None:
+        return
+    try:
+        engine.provider.bind_cycle(df_15m_cache, cache.btc_1h)   # قراءة فقط من شموع 15M وBTC 1H التي جلبها SMC هذه الدورة
+        engine.run_cycle(universe, regime, breadth)
+    except ExchangeBackoffError as e:
+        log.warning(f"[BuyEngine] حظر/تهدئة من Binance ({e}) -- تخطي المحرك الجديد هذه الدورة.")
+    except Exception as e:
+        log.exception(f"[BuyEngine] خطأ غير متوقع في المحرك الجديد (SMC غير متأثر): {e}")
+
+
 def _log_regime_if_due(regime: dict, breadth: dict, cache: RuntimeCache) -> None:
     now = time.time()
     if now - cache.last_regime_log_ts >= REGIME_LOG_INTERVAL_SECONDS:
@@ -607,6 +656,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
       
     # 1) BTC Regime
     btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
+    cache.btc_1h = btc_1h   # للقراءة فقط من المحرك الجديد (لا يغيّر شيئًا في منطق SMC)
     breadth_min_recent = get_breadth_min_since(Config.RECOVERY_LOOKBACK_HOURS)
     regime = compute_btc_regime(
         btc_1h, breadth_pct=breadth["breadth_pct"], prior_breadth_pct=cache.prior_breadth_pct,
@@ -623,6 +673,8 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
         # أعلاه بدل placeholder ثابت {"breadth_pct": 0.0, "status": "UNKNOWN"}
         update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache)
         notifier.update_state(regime, breadth, 0, 0)
+        # المحرك الجديد مستقل عن بوابة SMC: يعمل حتى أثناء SHOCK (استراتيجية Capitulation مصمَّمة لما بعد الانهيار)
+        run_buy_engine_safely(cache, universe, regime, breadth, df_15m_cache)
         return
     if not regime["trend_ok"] or not regime["vol_regime_ok"]:
         log.info("BTC regime غير مقبول -> تخطي البحث عن setups جديدة هذه الدورة.")
@@ -652,6 +704,9 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     now = time.time()
     cooldown_count = sum(1 for exp in state.data.get("sent_signals", {}).values() if exp > now)
     notifier.update_state(regime, breadth, pending_count, cooldown_count)
+
+    # 4) محرك Spot Buy المستقل: يعمل دائمًا بالتوازي (حتى لو لم تظهر أي إشارة SMC أو كانت بوابة SMC مغلقة)
+    run_buy_engine_safely(cache, universe, regime, breadth, df_15m_cache)
 
 
 def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
@@ -684,6 +739,7 @@ def main():
     cache = RuntimeCache()
     ensure_schema()
     ensure_trades_schema()
+    cache.buy_engine = build_buy_engine(exchange, state, notifier, cache)
   
     log.info("=" * 60)
     log.info("ICT Buy Algorithm Bot — بدء التشغيل")

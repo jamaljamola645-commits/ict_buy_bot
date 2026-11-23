@@ -63,6 +63,17 @@ CREATE TABLE IF NOT EXISTS trade_alerts (
 CREATE INDEX IF NOT EXISTS idx_trade_alerts_status ON trade_alerts (status);
 ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS filled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS fill_ts TEXT;
+-- محرك Spot Buy الجديد: حقول تمييز المصدر والاستراتيجية (الصفوف القديمة تبقى source='SMC')
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'SMC';
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS strategy_name TEXT;
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS setup_type TEXT;
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS market_regime TEXT;
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS score DOUBLE PRECISION;
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS risk_usdt DOUBLE PRECISION;
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS position_usdt DOUBLE PRECISION;
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS signal_id TEXT;
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_active_trades_source ON active_trades (source);
 """
 
 _schema_ready = False
@@ -103,10 +114,13 @@ def add_trade(t: dict) -> bool:
     def _ins(cur):
         cur.execute(
             """INSERT INTO active_trades
-                   (symbol, entry, sl, tp1, tp2, tp3, message_id, start_candle_ts, filled)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                   (symbol, entry, sl, tp1, tp2, tp3, message_id, start_candle_ts, filled,
+                    source, strategy_name, setup_type, market_regime, score, risk_usdt, position_usdt, signal_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (t["symbol"], t["entry"], t["sl"], t["tp1"], t["tp2"], t.get("tp3"),
-             t.get("message_id"), t["start_candle_ts"], not bool(t.get("entry_is_limit"))),
+             t.get("message_id"), t["start_candle_ts"], not bool(t.get("entry_is_limit")),
+             t.get("source", "SMC"), t.get("strategy_name"), t.get("setup_type"), t.get("market_regime"),
+             t.get("score"), t.get("risk_usdt"), t.get("position_usdt"), t.get("signal_id")),
         )
     try:
         _db(_ins)
@@ -131,6 +145,29 @@ def open_trades() -> list:
         return []
 
 
+def fetch_buy_trades(days: float | None = 8) -> list:
+    """صفقات محرك Spot Buy الجديد فقط (source='BUY_ENGINE'): المفتوحة دائمًا + المغلقة خلال آخر days يوم (None = الكل)."""
+    ensure_trades_schema()
+    if not _DATABASE_URL:
+        return []
+
+    def _sel(cur):
+        if days is None:
+            cur.execute("SELECT * FROM active_trades WHERE source = 'BUY_ENGINE' ORDER BY id")
+        else:
+            cur.execute(
+                "SELECT * FROM active_trades WHERE source = 'BUY_ENGINE' AND "
+                "(status = 'OPEN' OR closed_at IS NULL OR closed_at > now() - (%s * interval '1 day')) ORDER BY id",
+                (float(days),),
+            )
+        return [dict(r) for r in cur.fetchall()]
+    try:
+        return _db(_sel)
+    except Exception as e:
+        log.warning(f"فشل قراءة صفقات المحرك الجديد من Neon: {e}")
+        return []
+
+
 def _apply(trade: dict, fields: dict, alerts: list | None = None) -> bool:
     """
     معاملة واحدة: تحديث الصفقة + إدراج تنبيهاتها PENDING. إمّا يُحفظ الكل أو لا شيء،
@@ -144,6 +181,8 @@ def _apply(trade: dict, fields: dict, alerts: list | None = None) -> bool:
     def _tx(cur):
         if fields:
             cols = ", ".join(f"{k} = %s" for k in fields)
+            if fields.get("status") == "CLOSED":
+                cols += ", closed_at = now()"   # وقت الإغلاق: يلزم لحدود الخسارة اليومية/الأسبوعية في المحرك الجديد
             cur.execute(f"UPDATE active_trades SET {cols} WHERE id = %s", (*fields.values(), trade["id"]))
         for a in alerts:
             cur.execute(

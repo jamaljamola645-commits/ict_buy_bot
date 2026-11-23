@@ -104,7 +104,34 @@ CREATE INDEX IF NOT EXISTS idx_regime_log_created_at ON regime_log (created_at);
 CREATE INDEX IF NOT EXISTS idx_regime_log_gate_open ON regime_log (gate_open);
 """
 
+_BUY_EVENTS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS buy_signal_events (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source TEXT NOT NULL DEFAULT 'BUY_ENGINE',
+    signal_id TEXT,
+    symbol TEXT NOT NULL,
+    strategy_name TEXT NOT NULL,
+    setup_type TEXT,
+    market_regime TEXT,
+    outcome TEXT NOT NULL,
+    reason TEXT,
+    score DOUBLE PRECISION,
+    grade TEXT,
+    entry_price DOUBLE PRECISION,
+    stop_loss DOUBLE PRECISION,
+    take_profit_1 DOUBLE PRECISION,
+    take_profit_2 DOUBLE PRECISION,
+    rr DOUBLE PRECISION,
+    raw JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_buy_events_strategy ON buy_signal_events (strategy_name);
+CREATE INDEX IF NOT EXISTS idx_buy_events_outcome ON buy_signal_events (outcome);
+CREATE INDEX IF NOT EXISTS idx_buy_events_created_at ON buy_signal_events (created_at);
+"""
+
 _schema_ready = False
+_buy_schema_ready = False
 
 
 def _get_connection():
@@ -288,3 +315,53 @@ def get_breadth_min_since(hours: float = 24.0, max_age_seconds: float = 300.0) -
         log.warning(f"⚠️ فشل قراءة أدنى breadth من regime_log: {e}")
     _breadth_min_cache = (now, value)
     return value
+
+
+# ======================================================================
+# محرك Spot Buy الجديد: سجل مستقل عن signal_events/setup_events الخاصة بـSMC
+# ======================================================================
+def ensure_buy_schema() -> None:
+    global _buy_schema_ready
+    if _buy_schema_ready or not _DATABASE_URL:
+        return
+    try:
+        conn = _get_connection()
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(_BUY_EVENTS_SCHEMA_SQL)
+        conn.close()
+        _buy_schema_ready = True
+    except Exception as e:
+        log.warning(f"⚠️ تعذّرت تهيئة جدول buy_signal_events: {e}")
+
+
+def log_buy_event(ev: dict) -> None:
+    """
+    يسجّل قبول/رفض/إلغاء إشارة المحرك الجديد (outcome = SENT | REJECTED | CANCELLED) مع السبب.
+    المفاتيح المقروءة: signal_id, symbol, strategy_name, setup_type, market_regime, outcome, reason,
+    score, grade, entry, sl, tp1, tp2, rr, raw. لا يرفع استثناءً أبدًا (التسجيل لا يوقف المحرك).
+    """
+    if not _DATABASE_URL:
+        return
+    ensure_buy_schema()
+    try:
+        conn = _get_connection()
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO buy_signal_events
+                        (signal_id, symbol, strategy_name, setup_type, market_regime, outcome, reason,
+                         score, grade, entry_price, stop_loss, take_profit_1, take_profit_2, rr, raw)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        ev.get("signal_id"), ev["symbol"], ev["strategy_name"], ev.get("setup_type"),
+                        ev.get("market_regime"), ev["outcome"], ev.get("reason"), ev.get("score"), ev.get("grade"),
+                        ev.get("entry"), ev.get("sl"), ev.get("tp1"), ev.get("tp2"), ev.get("rr"),
+                        _safe_json(ev.get("raw") or {}),
+                    ),
+                )
+        conn.close()
+    except Exception as e:
+        log.warning(f"⚠️ فشل تسجيل حدث المحرك الجديد لـ{ev.get('symbol')} في Neon: {e}")

@@ -347,3 +347,150 @@ class Config:
     LEVEL_ALERT_DIRECTION_MINUTES = 30      # نافذة قياس الاتجاه (مقارنة بسعر قبل ~30 دقيقة)
     LEVEL_ALERT_MIN_HISTORY_MINUTES = 10    # أقل تاريخ أسعار لازم قبل أول تنبيه لرمز
     LEVEL_ALERT_MIN_MOVE_PCT = 0.10         # أقل حركة (%) نحو المستوى ليُعتبر الاقتراب فعليًا
+
+
+# ======================================================================
+# إعدادات محرك Spot Buy Only المستقل (buy_strategy/)
+# ======================================================================
+# منفصلة تمامًا عن class Config أعلاه: لا تغيير على أي إعداد SMC.
+# كل القيم "initial hypotheses" قابلة للتعديل ولا تُعتبر مُعايرة -- يجب Backtest/Paper قبل أي اعتماد.
+class BuyConfig:
+    ENABLED = os.getenv("BUY_ENGINE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+
+    # ---------------- رأس المال والمخاطرة (إعدادات أولية) ----------------
+    CAPITAL_USDT = float(os.getenv("BUY_CAPITAL_USDT", "500"))
+    RISK_PER_TRADE_PCT = 0.5            # 0.5% = 2.5 USDT على 500
+    MAX_DAILY_LOSS_PCT = 1.0            # 5 USDT
+    MAX_WEEKLY_LOSS_PCT = 2.5           # 12.5 USDT
+    MAX_OPEN_TRADES = 2
+    MAX_SIGNALS_PER_DAY = 3
+    MIN_CASH_RESERVE_PCT = 30.0         # جزء من الرصيد يبقى نقدًا ولا يدخل في أي صفقة
+    MAX_POSITION_PCT = 40.0             # سقف قيمة المركز الواحد كنسبة من رأس المال
+    MIN_NOTIONAL_USDT = 10.0            # أقل قيمة أمر عملية (تقديري، يُراجع مع قيود Binance الفعلية للرمز)
+    FEE_PCT = 0.10                      # % لكل جهة
+    SLIPPAGE_PCT = 0.05                 # % تقديري لكل جهة
+
+    # ---------------- الأهداف والوقف ----------------
+    MIN_RR = 2.0                        # العائد/المخاطرة محسوب إلى TP2
+    MIN_TP1_R = 1.0                     # أقل مسافة لـTP1 بوحدة R
+    TP1_CLOSE_PCT = 50.0                # نسبة الإغلاق عند TP1 (لحساب النتائج التقديرية فقط)
+    SL_BUFFER_ATR1H = 0.15              # هامش تحت مستوى الإبطال (بوحدة ATR 1H)
+    MIN_STOP_PCT = 0.30                 # أقرب وقف مسموح (% من الدخول)
+    MAX_STOP_PCT = 6.0                  # أبعد وقف مسموح
+    MIN_STOP_ATR15 = 1.0                # الوقف يجب ألا يقل عن هذا العدد من ATR 15M (ضوضاء)
+    MAX_ENTRY_DRIFT_ATR15 = 1.0         # قبل الإرسال: ابتعاد السعر الحالي فوق الدخول أكثر من هذا يلغي الإشارة
+
+    # ---------------- التقييم ----------------
+    GRADE_A_MIN = 80
+    GRADE_B_MIN = 70                    # الحد الأدنى للإرسال (قابل للضبط)
+    MIN_SCORE = GRADE_B_MIN
+    SCORE_WEIGHTS = {
+        # كل مجموع = 100. المفاتيح: regime, structure, momentum, volume, rel_strength, zone, liquidity
+        "CAPITULATION_REVERSAL": {"regime": 10, "structure": 25, "momentum": 15, "volume": 20, "rel_strength": 5,  "zone": 15, "liquidity": 10},
+        "BEAR_RELIEF_RALLY":     {"regime": 15, "structure": 20, "momentum": 20, "volume": 10, "rel_strength": 10, "zone": 15, "liquidity": 10},
+        "RS_BREAKOUT":           {"regime": 10, "structure": 20, "momentum": 10, "volume": 15, "rel_strength": 25, "zone": 10, "liquidity": 10},
+        "RANGE_REBOUND":         {"regime": 15, "structure": 20, "momentum": 15, "volume": 10, "rel_strength": 5,  "zone": 25, "liquidity": 10},
+    }
+
+    # ---------------- منع التكرار ----------------
+    COOLDOWN_MINUTES = {
+        "CAPITULATION_REVERSAL": 360, "BEAR_RELIEF_RALLY": 240,
+        "RS_BREAKOUT": 240, "RANGE_REBOUND": 240,
+    }
+    SIGNAL_ID_TTL_HOURS = 72
+
+    # ---------------- السيولة والسبريد ----------------
+    MIN_QUOTE_VOLUME_24H = Config.MIN_QUOTE_VOLUME_24H   # نفس حد universe في SMC افتراضيًا (قابل للتغيير هنا)
+    MAX_SPREAD_PCT = 0.15
+    # يُضاف إلى قائمة الاستبعاد الموجودة في SMC (EXCLUDED_BASE_ASSETS) بدل تكرارها: مغلّفة/ذهب/مستقرات إضافية
+    EXCLUDED_BASES = set(getattr(Config, "EXCLUDED_BASE_ASSETS", set())) | {"USDT", "BUSD", "PAXG", "XAUT", "WBTC", "WBETH"}
+    LEVERAGED_SUFFIXES = ("UP", "DOWN", "BULL", "BEAR")
+
+    # ---------------- البيانات ----------------
+    FETCH_15M = 200
+    FETCH_1H = 200
+    MIN_15M = 80
+    MIN_1H = 120
+    MIN_4H = 60
+    MAX_SYMBOLS_PER_CYCLE = 15          # سقف الرموز المفحوصة في الدورة الواحدة (حماية حدود API)
+    H1_REFETCH_MIN_SECONDS = 60
+    ERROR_BACKOFF_SECONDS = 300
+
+    # ---------------- حالة السوق (BTC) ----------------
+    REGIME_MIN_1H = 100
+    REGIME_MIN_4H = 60
+    CRASH_DROP_4H_PCT = 3.0             # هبوط BTC خلال 4 شموع 1H
+    CRASH_RANGE_ATR = 2.5               # شمعة 1H هابطة بمدى > 2.5 ATR
+    CRASH_VOL_RATIO = 2.0
+    CRASH_LOOKBACK_BARS = 24            # نافذة البحث عن حدث الانهيار
+    RECOVERY_MIN_BOUNCE_PCT = 1.0       # ارتداد عن قاع 24 ساعة
+    RECOVERY_MIN_DRAWDOWN_PCT = 4.0     # تراجع من قمة 48 ساعة ليُعد ما بعده "تعافيًا"
+    HIGHVOL_PCTILE = 92.0
+    HIGHVOL_WINDOW = 200
+    TREND_ER_MIN = 0.30
+    RANGE_ER_WINDOW = 48
+    BREADTH_BULL_MIN = 55.0
+    BREADTH_BEAR_MAX = 40.0
+    ALLOWED_BY_REGIME = {
+        "BULLISH":         ("RS_BREAKOUT", "CAPITULATION_REVERSAL"),
+        "BEARISH":         ("BEAR_RELIEF_RALLY", "CAPITULATION_REVERSAL"),
+        "RANGE":           ("RANGE_REBOUND", "RS_BREAKOUT"),
+        "HIGH_VOLATILITY": ("CAPITULATION_REVERSAL",),
+        "CRASH":           ("CAPITULATION_REVERSAL",),
+        "RECOVERY":        ("CAPITULATION_REVERSAL", "RS_BREAKOUT"),
+        "UNKNOWN":         (),
+    }
+    STRATEGY_ENABLED = {
+        "CAPITULATION_REVERSAL": True, "BEAR_RELIEF_RALLY": True,
+        "RS_BREAKOUT": True, "RANGE_REBOUND": True,
+    }
+
+    # ---------------- 1) Capitulation Reversal ----------------
+    CAP_CLIMAX_LOOKBACK_1H = 6          # شمعة الذروة ضمن آخر N شمعة 1H مغلقة
+    CAP_DROP_WINDOW_1H = 24
+    CAP_MIN_DROP_ATR = 4.0              # الهبوط من أعلى النافذة إلى قاع الذروة بوحدة ATR 1H
+    CAP_MIN_VOL_RATIO = 2.0
+    CAP_STRICT_VOL_RATIO = 3.0          # عند انهيار BTC/تقلب عالٍ
+    CAP_SUPPORT_TOL_ATR = 0.5
+    CAP_MIN_WICK_RATIO = 0.40
+    CAP_LOWER_LOW_TOL_ATR = 0.10
+    CAP_MICRO_LOOKBACK_15M = 8
+    CAP_MAX_BOUNCE_ATR = 3.0            # لا مطاردة: بعد القاع بأكثر من 3 ATR 1H لا دخول
+
+    # ---------------- 2) Bear Market Relief Rally ----------------
+    RELIEF_LOW_WINDOW_1H = 24
+    RELIEF_MIN_BARS_SINCE_LOW = 3       # القاع المحلي ثابت منذ ≥3 شموع (لا هبوط مستمر)
+    RELIEF_RSI_MIN = 38.0
+    RELIEF_BREAKOUT_LOOKBACK_15M = 12
+    RELIEF_MIN_VOL_RATIO_15M = 1.2
+    RELIEF_RESISTANCE_LOOKBACK_1H = 72
+    RELIEF_MAX_BOUNCE_ATR = 3.0
+    RELIEF_LOWER_LOW_TOL_ATR = 0.10
+    RELIEF_DEFENDED_WICK = 0.30
+    RELIEF_DEFENDED_LIFT_ATR = 0.15
+
+    # ---------------- 3) Relative Strength Breakout ----------------
+    RS_MIN_24H = 1.0                    # نقاط مئوية فوق BTC خلال 24H
+    RS_MIN_4H = 0.0
+    RS_MIN_1H = -0.5
+    RS_BASE_LOOKBACK_1H = 48
+    RS_BREAK_RECENCY_1H = 6
+    RS_MIN_VOL_RATIO = 1.3
+    RS_MIN_RES_TOUCHES = 2
+    RS_RES_TOL_ATR = 0.30
+    RS_BREAK_MIN_CLOSE_ATR = 0.10
+    RS_RETEST_TOL_ATR = 0.30
+    RS_HOLD_TOL_ATR = 0.20
+    RS_MAX_CHASE_ATR = 0.50             # بدون إعادة اختبار
+    RS_MAX_CHASE_RETEST_ATR = 1.00      # بعد إعادة اختبار ناجحة
+
+    # ---------------- 4) Volatility Range Rebound ----------------
+    RANGE_LOOKBACK_1H = 48
+    RANGE_MIN_HEIGHT_ATR = 3.0
+    RANGE_MAX_HEIGHT_ATR = 12.0
+    RANGE_MIN_TOUCHES = 2
+    RANGE_TOUCH_TOL_ATR = 0.40
+    RANGE_ENTRY_ZONE = 0.25             # الدخول فقط في الربع السفلي من النطاق
+    RANGE_BREAK_TOL_ATR = 0.30
+    RANGE_MAX_ER = 0.35
+    RANGE_MIN_VOL_RATIO_15M = 1.0
