@@ -25,6 +25,7 @@ class BuyStateManager:
         self.store = store
         self.cfg = cfg
         self.clock = clock
+        self._critical = False   # تغيّر حرج (إرسال/إلغاء إشارة) ينتظر الحفظ الفوري في commit()
 
     # ---- الوصول للقسم ----
     def section(self) -> dict:
@@ -58,10 +59,12 @@ class BuyStateManager:
         sec["cooldowns"][f"{symbol}|{strategy}"] = now + minutes * 60
         self._roll_daily(sec)
         sec["daily"]["signals"] += 1
+        self._critical = True
 
     def mark_cancelled(self, signal_id: str) -> None:
         sec = self.section()
         sec["cancelled_ids"][signal_id] = self.clock() + self.cfg.SIGNAL_ID_TTL_HOURS * 3600
+        self._critical = True
 
     # ---- العدّاد اليومي (UTC) ----
     def _roll_daily(self, sec: dict) -> None:
@@ -83,7 +86,11 @@ class BuyStateManager:
 
     # ---- لقطة السوق ----
     def set_market(self, regime: str, reasons: list) -> None:
-        self.section()["market"] = {"regime": regime, "reasons": list(reasons), "ts": self.clock()}
+        new_reasons = list(reasons)
+        cur = self.section().get("market") or {}
+        if cur.get("regime") == regime and cur.get("reasons") == new_reasons:
+            return   # لا تغيير: لا نحدّث ts في كل دورة (كان يجعل الحالة "متغيّرة" فيُكتب Neon كل دقيقة)
+        self.section()["market"] = {"regime": regime, "reasons": new_reasons, "ts": self.clock()}
 
     def last_regime(self) -> str | None:
         return (self.section().get("market") or {}).get("regime")
@@ -97,4 +104,9 @@ class BuyStateManager:
 
     def commit(self) -> None:
         self.prune()
-        self.store.save()
+        force, self._critical = self._critical, False
+        try:
+            # إرسال/إلغاء إشارة => حفظ فوري. غير ذلك (last_eval/market) => قد يُؤجَّل لنهاية النافذة الزمنية.
+            self.store.save(force=force)
+        except TypeError:
+            self.store.save()   # مخزن اختبار قديم لا يعرف المعامل force
