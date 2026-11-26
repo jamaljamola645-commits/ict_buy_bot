@@ -162,7 +162,8 @@ class TelegramNotifier:
         vol_pct_str = f"{vol_pct:.1f}" if vol_pct is not None else "N/A"
 
         text = f"📊 BTC Regime\n"
-        text += f"✅ Trend: {'OK' if trend_ok else 'FAIL'}"
+        trend_icon = "✅" if trend_ok else ("🔄" if regime.get("recovery_mode") else "❌")
+        text += f"{trend_icon} Trend: {'OK' if trend_ok else 'FAIL'}"
         if reasons:
             text += f"\n   ❌ أسباب الفشل: {', '.join(reasons)}"
         text += f"\n✅ Volatility: {('OK (منخفض)' if regime.get('vol_low') else 'OK') if vol_ok else 'FAIL'}"
@@ -262,7 +263,8 @@ class TelegramNotifier:
         vol_pct_str = f"{vol_pct:.1f}" if vol_pct is not None else "N/A"
 
         text = "📊 BTC Regime\n"
-        text += f"✅ Trend: {'OK' if trend_ok else 'FAIL'}"
+        trend_icon = "✅" if trend_ok else ("🔄" if regime.get("recovery_mode") else "❌")
+        text += f"{trend_icon} Trend: {'OK' if trend_ok else 'FAIL'}"
         if reasons:
             text += f"\n   ❌ أسباب الفشل: {', '.join(reasons)}"
         text += f"\n✅ Volatility: {'OK' if vol_ok else 'FAIL'}"
