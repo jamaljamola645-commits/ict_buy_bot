@@ -1,11 +1,18 @@
 """
 state_store.py
 ===============
-تخزين الحالة عبر دورات الفحص (scan cycles) بشكل بسيط عبر JSON على القرص:
+تخزين الحالة عبر دورات الفحص (scan cycles) في Neon (جدول bot_state، صف واحد JSONB):
   - pending_setups : setups بانتظار الـretracement داخل الـFVG (مع صلاحية/إلغاء).
   - sent_signals   : cooldown لكل رمز بعد إرسال إشارة، لتفادي التكرار.
 
 هذا يسمح للبوت بالاستمرار من حيث توقف بعد إعادة التشغيل.
+
+تعديل توفير الـCompute:
+  - كل الحفظ الحرج (setup جديد/محذوف، إشارة أُرسلت، cooldown، dedup) يبقى فوريًا كما كان.
+  - الاستثناء الوحيد: تحديث setup معلّق تغيّر فيه عدّاد الانتظار فقط (candles_waited /
+    last_evaluated_candle_ts) -- يحدث كل 15 دقيقة لكل setup -- فيُؤجَّل ويُكتب مرة لكل نافذة
+    زمنية (30 دقيقة افتراضيًا) أو مع أول حفظ حرج أو عند إيقاف البوت. الحالة المحفوظة تبقى
+    متسقة دائمًا لأن العدّادين يتراجعان معًا، ومنطق catch-up يعيد معالجة الشموع الناقصة.
 """
 
 from __future__ import annotations
@@ -18,6 +25,8 @@ import logging
 import psycopg2
 from psycopg2.extras import Json
 
+import neon_utils as _nu
+
 log = logging.getLogger("ICT-Buy-Bot.state_store")
 _DATABASE_URL = os.getenv("DATABASE_URL", "")
 _STATE_KEY = "main"
@@ -28,6 +37,10 @@ CREATE TABLE IF NOT EXISTS bot_state (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 """
+
+# حقول "تقدّم الانتظار" فقط: تغيّرها وحده لا يستحق إيقاظ قاعدة البيانات
+_PROGRESS_KEYS = {"candles_waited", "last_evaluated_candle_ts"}
+
 
 @dataclass
 class PendingSetup:
@@ -79,8 +92,12 @@ class PendingSetup:
 class StateStore:
     def __init__(self, path: str = "bot_state.json"):
         self.path = path   # يُبقى للتوافق فقط -- الحالة تُحفظ الآن في Neon
+        self._degraded = False
         self.data = self._load()
         self._last_saved = self._dump()
+        self._last_saved_slot = _nu.current_slot()
+        self._dirty = False
+        _nu.register_flush(self.flush)   # كتابة أي حالة مؤجَّلة عند إيقاف البوت
 
     def _dump(self) -> str:
         return json.dumps(self.data, default=str, sort_keys=True)
@@ -88,22 +105,41 @@ class StateStore:
     def _load(self) -> dict:
         # عمدًا بلا try/except: إن تعذّرت القراءة يتوقف البوت بدل أن يبدأ بحالة فارغة
         # ثم يكتبها فوق الحالة الحقيقية في Neon (Render سيعيد تشغيله ويُعيد المحاولة).
-        conn = psycopg2.connect(_DATABASE_URL, connect_timeout=10)
+        # استثناء اختياري: ALLOW_DB_DEGRADED=1 يسمح بالتشغيل بحالة فارغة في الذاكرة عند تعذّر Neon
+        # (مثلًا تجاوز الحصة). في هذا الوضع لا يُكتب أي شيء إلى Neon إطلاقًا، فلا تُمسح الحالة الحقيقية؛
+        # أعد تشغيل البوت بعد عودة القاعدة ليحمّل حالته المحفوظة.
         try:
-            with conn:
-                with conn.cursor() as cur:
-                    cur.execute(_STATE_SCHEMA_SQL)
-                    cur.execute("SELECT value FROM bot_state WHERE key = %s", (_STATE_KEY,))
-                    row = cur.fetchone()
-        finally:
-            conn.close()
+            _nu.count_connection("state.load")
+            conn = psycopg2.connect(_DATABASE_URL, connect_timeout=10)
+            try:
+                with conn:
+                    with conn.cursor() as cur:
+                        cur.execute(_STATE_SCHEMA_SQL)
+                        cur.execute("SELECT value FROM bot_state WHERE key = %s", (_STATE_KEY,))
+                        row = cur.fetchone()
+            finally:
+                conn.close()
+        except Exception as e:
+            if os.getenv("ALLOW_DB_DEGRADED", "0") != "1":
+                raise
+            self._degraded = True
+            log.error(f"🚨 وضع متدهور: تعذّر تحميل الحالة من Neon ({e}). التشغيل بحالة فارغة بلا حفظ حتى إعادة التشغيل.")
+            return {"pending_setups": {}, "sent_signals": {}}
         return row[0] if row else {"pending_setups": {}, "sent_signals": {}}
 
-    def save(self) -> None:
+    def save(self, force: bool = True) -> None:
+        """force=True (الافتراضي): كتابة فورية كما كان دائمًا. force=False: قد تُؤجَّل لنهاية النافذة الزمنية."""
+        if self._degraded:
+            return   # لا نكتب فوق الحالة الحقيقية في Neon أبدًا
         payload = self._dump()
         if payload == self._last_saved:
+            self._dirty = False
             return   # لا تغيير فعلي: نتجنب اتصالًا وكتابة غير لازمين
+        if not force and self._last_saved_slot == _nu.current_slot():
+            self._dirty = True   # تُكتب مع أول حفظ حرج أو عند بدء النافذة التالية أو عند الإيقاف
+            return
         try:
+            _nu.count_connection("state.save")
             conn = psycopg2.connect(_DATABASE_URL, connect_timeout=10)
             try:
                 with conn:
@@ -118,17 +154,41 @@ class StateStore:
             finally:
                 conn.close()
             self._last_saved = payload
+            self._last_saved_slot = _nu.current_slot()
+            self._dirty = False
         except Exception as e:
             log.warning(f"⚠️ فشل حفظ الحالة في Neon: {e}")
+
+    def flush(self) -> None:
+        """يكتب أي حالة مؤجَّلة (يُستدعى عند الإيقاف)."""
+        if self._dirty:
+            self.save(force=True)
 
     # ---- Pending setups ----
     def add_pending_setup(self, setup: PendingSetup) -> None:
         self.data["pending_setups"][setup.symbol] = asdict(setup)
         self.save()
 
+    @staticmethod
+    def _is_progress_only(old, new: dict) -> bool:
+        """True إن كان الفرق الوحيد بين النسختين هو عدّاد الانتظار/آخر شمعة مُقيَّمة."""
+        if not isinstance(old, dict):
+            return False
+        try:
+            for k in set(new) | set(old):
+                if k in _PROGRESS_KEYS:
+                    continue
+                if old.get(k) != new.get(k):
+                    return False
+            return True
+        except Exception:
+            return False   # عند أي شك: احفظ فورًا (السلوك القديم)
+
     def update_pending_setup(self, setup: PendingSetup) -> None:
-        self.data["pending_setups"][setup.symbol] = asdict(setup)
-        self.save()
+        new = asdict(setup)
+        old = self.data["pending_setups"].get(setup.symbol)
+        self.data["pending_setups"][setup.symbol] = new
+        self.save(force=not self._is_progress_only(old, new))
 
     def remove_pending_setup(self, symbol: str) -> None:
         if symbol in self.data["pending_setups"]:
@@ -162,7 +222,7 @@ class StateStore:
             "expiry_ts": time.time() + cooldown_minutes * 60,
         }
         self.save()
-      
+
     # ---- Level alerts dedup ----
     def was_level_alerted(self, key: str) -> bool:
         exp = self.data.get("level_alerts", {}).get(key)
@@ -176,14 +236,14 @@ class StateStore:
         d[key] = now + cooldown_minutes * 60
         self.save()
 
-        # ---- Reversal dedup: آخر شمعة رفض عُولجت لكل رمز ----
+    # ---- Reversal dedup: آخر شمعة رفض عُولجت لكل رمز ----
     def was_reversal_seen(self, symbol: str, candle_ts: str) -> bool:
         return self.data.get("reversal_seen", {}).get(symbol) == candle_ts
 
     def mark_reversal_seen(self, symbol: str, candle_ts: str) -> None:
         self.data.setdefault("reversal_seen", {})[symbol] = candle_ts
         self.save()
-      
+
     def is_same_setup_recently_expired(self, symbol: str, swing_low: float, sweep_low: float) -> bool:
         entry = self.data.get("recently_expired", {}).get(symbol)
         if not entry or time.time() >= entry["expiry_ts"]:
