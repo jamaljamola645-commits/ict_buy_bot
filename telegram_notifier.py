@@ -277,7 +277,7 @@ class TelegramNotifier:
             shock_reasons = regime.get("shock_reasons", [])
             if shock_reasons:
                 text += f"\n   ⚠️ أسباب الصدمة: {', '.join(shock_reasons)}"
-                text += f"\n📌 RSI: {regime.get('rsi', 'N/A')} | Close: {regime.get('close', 'N/A')}"
+        text += f"\n📌 RSI: {regime.get('rsi', 'N/A')} | Close: {regime.get('close', 'N/A')}"
         if regime.get("recovery_mode"):
             text += f"\n🔄 وضع التعافي: مفعّل (ارتداد Breadth {regime.get('breadth_rebound_pp', 0):.1f} نقطة)"
         return text
