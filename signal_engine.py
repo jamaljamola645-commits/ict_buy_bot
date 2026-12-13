@@ -103,7 +103,6 @@ def check_hard_gates(
     displacement: dict | None,
     zone: dict | None,
     net_rr: float | None,
-    breadth: dict | None = None,
 ) -> dict:
     regime = regime if isinstance(regime, dict) else {}
     htf_bias = htf_bias if isinstance(htf_bias, dict) else {}
@@ -119,11 +118,10 @@ def check_hard_gates(
         "valid_displacement": isinstance(displacement, dict) and bool(displacement),
         "fresh_entry_zone": isinstance(zone, dict) and bool(zone.get("fresh")),
         "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_BLENDED_NET_RR),
-        "breadth_not_weak": (breadth or {}).get("breadth_pct", 0.0) >= Config.BREADTH_WEAK_MIN,
     }
     # بوابتا بيئة السوق تُسقطان الإشارة فقط إن كان ALLOW_HIGH_RISK_MACRO_SIGNALS=False؛
     # وإلا تتحولان إلى تحذير HIGH RISK (compute_macro_warnings) ولا تؤثران على القبول.
-    macro_keys = {"no_btc_shock", "market_regime_acceptable", "breadth_not_weak"}
+    macro_keys = {"no_btc_shock", "market_regime_acceptable"}
     allow_macro = getattr(Config, "ALLOW_HIGH_RISK_MACRO_SIGNALS", False)
     required = {k: v for k, v in gates.items() if not (allow_macro and k in macro_keys)}
     return {
@@ -221,7 +219,7 @@ def build_signal(
         "spread_pct": asset_quality.get("spread_pct"),
         "impact_pct": asset_quality.get("impact_pct"),
     }
-    hard = check_hard_gates(regime, htf_bias, asset_quality, sweep, displacement, zone, net_rr, breadth)
+    hard = check_hard_gates(regime, htf_bias, asset_quality, sweep, displacement, zone, net_rr)
     if not hard["passed"]:
         return {"rejected": True, "reason": "hard_gate_failed", "hard_gates": hard, "net_rr": net_rr, **trade_levels}
     macro_warnings = compute_macro_warnings(regime, breadth)   
