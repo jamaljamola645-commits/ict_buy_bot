@@ -273,6 +273,10 @@ def build_signal(
     if medium_breadth and score["total"] < Config.BREADTH_MEDIUM_MIN_SCORE:
         return {"rejected": True, "reason": "breadth_medium_requires_strong_setup", "score": score, "net_rr": net_rr, **trade_levels}
    
+    # اتساع ضعيف (< 40%): لا رفض مطلق، لكن يُشترط تقييم أعلى (الإشارة تُوسَم HIGH RISK أصلًا)
+    if breadth_pct < Config.BREADTH_WEAK_MIN and score["total"] < Config.BREADTH_WEAK_MIN_SCORE:
+        return {"rejected": True, "reason": "breadth_weak_requires_score_75", "score": score, "net_rr": net_rr, **trade_levels}
+
     if score["total"] < Config.SCORE_INVALID_MAX:
         return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr, **trade_levels}
 
