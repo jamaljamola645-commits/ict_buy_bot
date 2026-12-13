@@ -100,7 +100,9 @@ def detect_capitulation(d: SymbolData, m: MarketState, cfg) -> SetupResult:
         if len(s4) >= 15:
             supports.append(("prior_4h_low", float(s4.min())))
     tol = cfg.CAP_SUPPORT_TOL_ATR * ak
-    near = [(nm, s) for nm, s in supports if lowk <= s + tol]
+    # "عند دعم": قريب منه من الجهتين، أو كسره بعمق ثم استعاده بإغلاق 1H فوقه
+    near = [(nm, s) for nm, s in supports
+            if lowk <= s + tol and (lowk >= s - tol or (h1["close"].iloc[k:] > s).any())]
     if not near:
         return _fail(S, "not_at_support", climax_low=lowk, supports=supports)
     s_name, s_ref = min(near, key=lambda x: abs(lowk - x[1]))
