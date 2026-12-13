@@ -148,7 +148,7 @@ def compute_reversal_targets(entry: float, sl: float, drop_high: float, wick_low
 # ----------------------------------------------------------------------
 # 3) البوابات (بدون بوابة اتجاه 4H)
 # ----------------------------------------------------------------------
-def check_reversal_gates(regime: dict, asset_quality: dict, net_rr, risk_pct, breadth: dict | None = None) -> dict:
+def check_reversal_gates(regime: dict, asset_quality: dict, net_rr, risk_pct) -> dict:
     regime = regime if isinstance(regime, dict) else {}
     asset_quality = asset_quality if isinstance(asset_quality, dict) else {}
     gates = {
@@ -158,10 +158,9 @@ def check_reversal_gates(regime: dict, asset_quality: dict, net_rr, risk_pct, br
         "asset_liquid_enough": bool(asset_quality.get("passed")),
         "net_rr_acceptable": (net_rr is not None) and (net_rr >= Config.MIN_BLENDED_NET_RR),
         "risk_pct_acceptable": (risk_pct is not None) and (risk_pct <= _cfg("REVERSAL_MAX_RISK_PCT", 5.0)),
-        "breadth_not_weak": (breadth or {}).get("breadth_pct", 0.0) >= Config.BREADTH_WEAK_MIN,
     }
     # نفس منطق check_hard_gates: بوابتا البيئة العامة تُسقطان الإشارة إلا إن سُمح بـHIGH RISK macro
-    macro_keys = {"no_btc_shock", "market_regime_acceptable", "breadth_not_weak"}
+    macro_keys = {"no_btc_shock", "market_regime_acceptable"}
     allow_macro = getattr(Config, "ALLOW_HIGH_RISK_MACRO_SIGNALS", False)
     required = {k: v for k, v in gates.items() if not (allow_macro and k in macro_keys)}
     return {"passed": all(required.values()), "gates": gates, "failed": [k for k, v in required.items() if not v]}
@@ -209,7 +208,7 @@ def build_reversal_signal(
         "volume_ratio": round(det["volume_ratio"], 2), "drop_high": det["drop_high"],
     }
 
-    hard = check_reversal_gates(regime, asset_quality, net_rr, risk_pct, breadth)
+    hard = check_reversal_gates(regime, asset_quality, net_rr, risk_pct)
     if not hard["passed"]:
         return {
             "rejected": True, "reason": "reversal_gate_failed", "is_reversal": True,
