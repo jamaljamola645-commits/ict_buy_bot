@@ -51,8 +51,17 @@ def _iter_swing_sweeps(df_15m, atr14):
         if max_i < search_start:
             continue
             
+        # أول شمعة اخترقت القاع بعد تكوّنه: منها يُقاس العمق الحقيقي
+        below = (df_15m["low"].iloc[swing_idx + 1:] < swing_low_price).to_numpy()
+        if not below.any():
+            continue
+        first_breach_idx = swing_idx + 1 + int(below.argmax())
+
         found_for_this_swing = False
         for i in range(search_start, max_i + 1):
+            # قاع أُغلقت تحته شمعة قبل شمعة الـSweep = مكسور، وليس سيولة تُسحب
+            if (df_15m["close"].iloc[swing_idx + 1:i] < swing_low_price).any():
+                break
             if found_for_this_swing:
                 break
             atr_val = float(atr14.iloc[i]) if atr14.iloc[i] == atr14.iloc[i] else None
@@ -75,8 +84,8 @@ def _iter_swing_sweeps(df_15m, atr14):
 
                     if r_close > reclaim_threshold:
                         # تم إغلاق الشمعة فوق المستوى (Reclaim ناجح)
-                        # حساب أدنى قاع سُجل في النافذة الممتدة من Sweep إلى Reclaim
-                        sweep_window_low = float(df_15m["low"].iloc[i : r + 1].min())
+                        # أدنى قاع من أول اختراق للمستوى حتى الـReclaim (لا من الشمعة i فقط)
+                        sweep_window_low = float(df_15m["low"].iloc[first_breach_idx : r + 1].min())
                         penetration = swing_low_price - sweep_window_low
                         penetration_atr = penetration / atr_val
 
@@ -91,7 +100,11 @@ def _iter_swing_sweeps(df_15m, atr14):
                             }
                             found_for_this_swing = True
                             break
-                        # إذا تحققت الاستعادة ولكن الاختراق كان أعمق/أقل من الشروط، نوقف البحث لهذه الشمعة
+                        # اختراق أعمق من الحد: هذا القاع مرفوض نهائيًا (لا تُجرَّب شمعة لاحقة)
+                        if penetration_atr > Config.SWEEP_MAX_ATR:
+                            found_for_this_swing = True
+                            break
+                        # اختراق أقل من الحد الأدنى: قد يتعمق في شمعة لاحقة
                         continue
 
 def iter_liquidity_sweeps(df_15m, atr14, key_levels=None):
@@ -103,4 +116,3 @@ def iter_liquidity_sweeps(df_15m, atr14, key_levels=None):
         
 def find_liquidity_sweep(df_15m, atr14) -> dict | None:
     return next(iter_liquidity_sweeps(df_15m, atr14), None)
-    
