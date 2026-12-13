@@ -17,7 +17,12 @@ from typing import Optional
 
 log = logging.getLogger("ICT-Buy-Bot.telegram")
 
-
+_MACRO_WARNING_AR = {
+    "btc_shock": "صدمة هبوط في البيتكوين (BTC Shock)",
+    "btc_trend_not_ok": "اتجاه البيتكوين غير مناسب",
+    "btc_volatility_not_ok": "تقلب البيتكوين خارج النطاق المقبول",
+    "breadth_weak": "اتساع السوق ضعيف",
+}
 class TelegramNotifier:
     def __init__(self, bot_token: str, signal_chat_id: str, state_chat_id: str):
         self.bot_token = bot_token
@@ -35,31 +40,70 @@ class TelegramNotifier:
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
-    def send_text(self, chat_id: str, text: str) -> bool:
-        """إرسال رسالة إلى معرف محدد."""
+    def _send(self, chat_id: str, text: str, reply_to_message_id: Optional[int] = None) -> Optional[int]:
+        """يرسل رسالة ويُرجع message_id، أو None عند الفشل/التعطيل."""
         if not self.bot_token or not chat_id:
             log.warning("Telegram غير مُهيأ (توكن أو معرف مفقود) -- تم تجاوز الإرسال.")
             log.info(f"[Telegram-disabled] {text}")
-            return False
+            return None
+        payload = {"chat_id": chat_id, "text": text}
+        if reply_to_message_id:
+            payload["reply_to_message_id"] = reply_to_message_id
+            payload["allow_sending_without_reply"] = True   # يُرسَل حتى لو حُذفت رسالة التوصية
         try:
-            resp = requests.post(
-                self.api_url,
-                data={"chat_id": chat_id, "text": text},
-                timeout=10,
-            )
+            resp = requests.post(self.api_url, data=payload, timeout=10)
             resp.raise_for_status()
-            return True
+            return resp.json().get("result", {}).get("message_id")
         except Exception as e:
             log.error(f"فشل إرسال رسالة Telegram: {e}")
-            return False
+            return None
 
+    def send_text(self, chat_id: str, text: str) -> bool:
+        """إرسال رسالة إلى معرف محدد."""
+        return self._send(chat_id, text) is not None
+        
     # ------------------------------------------------------------------
     # 🟢 إشارة شراء نهائية مقبولة (ترسل إلى قروب الإشارات)
     # ------------------------------------------------------------------
-    def send_signal(self, signal: dict) -> bool:
-        return self.send_text(self.signal_chat_id, self._format_signal(signal))
+    def send_signal(self, signal: dict) -> Optional[int]:
+        """يُرجع message_id لرسالة التوصية (لاستخدامه كـ reply لاحقًا)."""
+        text = self._format_reversal(signal) if signal.get("is_reversal") else self._format_signal(signal)
+        return self._send(self.signal_chat_id, text)
 
+    def send_tp_hit(self, symbol: str, tp_level: str, tp_price: float,
+                    reply_to_id: Optional[int], note: str = "") -> bool:
+        text = f"🎯 {symbol}: تحقق {tp_level}\nالسعر: {tp_price:.6f}"
+        if note:
+            text += f"\n{note}"
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+
+    def send_sl_hit(self, symbol: str, sl_price: float,
+                    reply_to_id: Optional[int], breakeven: bool = False) -> bool:
+        if breakeven:
+            text = f"⚪ {symbol}: أُغلقت الصفقة عند سعر الدخول (Breakeven) بعد تحقق TP1\nالسعر: {sl_price:.6f}"
+        else:
+            text = f"🛑 {symbol}: ضُرب وقف الخسارة\nالسعر: {sl_price:.6f}"
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+
+    def send_entry_filled(self, symbol: str, price: float, reply_to_id: Optional[int]) -> bool:
+        text = f"✅ {symbol}: عاد السعر إلى مستوى الدخول ({price:.6f}) -- الصفقة مفعّلة"
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+
+    def send_signal_missed(self, symbol: str, tp1_price: float, reply_to_id: Optional[int]) -> bool:
+        text = (f"⏭️ {symbol}: فاتت الفرصة -- بلغ السعر TP1 ({tp1_price:.6f}) "
+                "دون أن يعود لمستوى الدخول. لا تدخل الآن.")
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+
+    def send_signal_unfilled_expired(self, symbol: str, entry_price: float, reply_to_id: Optional[int]) -> bool:
+        text = f"⌛ {symbol}: انتهت صلاحية الإشارة دون أن يعود السعر لمستوى الدخول ({entry_price:.6f})."
+        return self._send(self.signal_chat_id, text, reply_to_id) is not None
+        
+                        
     @staticmethod
+    def _fmt(v, spec: str = ".2f", na: str = "N/A") -> str:
+        """تنسيق آمن: لا ينهار إذا كانت القيمة None أو NaN."""
+        return format(v, spec) if isinstance(v, (int, float)) and v == v else na
+    @staticmethod   
     def _format_signal(s: dict) -> str:
         rating_emoji = {
             "PREMIUM": "🟣",
@@ -67,40 +111,115 @@ class TelegramNotifier:
             "MODERATE": "🟡",
             "WEAK": "🟠",
         }.get(s.get("rating"), "⚪")
-
+        
+        high_risk = bool(s.get("is_high_risk"))
+        if high_risk:
+            rating_emoji = "🚨"
+            reasons = "، ".join(_MACRO_WARNING_AR.get(w, w) for w in (s.get("macro_warnings") or []))
+            risk_header = (
+                "⚠️ إشارة عالية الخطورة (HIGH RISK) ⚠️\n"
+                f"السبب: {reasons}\n"
+                "الإشارة اجتازت الشروط الفنية لكن بيئة السوق العامة معاكسة -- القرار على مسؤوليتك.\n\n"
+            )
+            title = "HIGH RISK BUY SIGNAL"
+        elif s.get("is_recovery"):
+            risk_header = (
+                "🔄 إشارة في وضع تعافي السوق 🔄\n"
+                "BTC لا يزال تحت EMA200 على 1H، لكن لا توجد صدمة والتقلب طبيعي واتساع السوق ارتد بقوة من قاعه.\n"
+                "مخاطرة أعلى من المعتاد -- الاتجاه الأكبر لم يتأكد بعد.\n\n"
+            )
+            title = "BUY SIGNAL (RECOVERY)"
+        else:
+            risk_header = ""
+            title = "BUY SIGNAL"
+            
         # صفقات OTE: TP1 = قمة الموجة، وهناك TP3. غير ذلك يبقى الشكل القديم.
         fib = s.get("tp2_source") == "fib_extension"
         tp1_lbl = "قمة الموجة، حد أدنى 1R" if fib else "1R"
-        tp2_lbl = "امتداد -0.27، حد أدنى 2R" if fib else "أقرب سيولة معاكسة"
+        tp2_lbl = {
+            "fib_extension": "امتداد -0.27، حد أدنى 2R",
+            "structure": "أقرب سيولة معاكسة 4H",
+            "r_multiple_fallback": "بديل بمضاعف R (لا توجد سيولة بنيوية)",
+        }.get(s.get("tp2_source"), "غير محدد")
         tp3_line = f"TP3 (امتداد -0.62): {s['tp3']:.6f}\n" if s.get("tp3") else ""
         zone_entry_line = f"Zone entry: {s['setup_entry_price']:.6f}\n" if s.get("setup_entry_price") else ""
         trigger_line = f"Trigger: {s.get('confirmation_method') or 'N/A'}\n"
+        kl_line = f"{s['key_level_note']}\n" if s.get("key_level_note") else ""
+        sweep_kl_line = f"{s['sweep_key_level_note']}\n" if s.get("sweep_key_level_note") else ""
+        hist_line = f"{s['historical_low_note']}\n" if s.get("historical_low_note") else ""
+        limit_note = ""
+        if s.get("entry_is_limit") and s.get("market_price"):
+            _gap = (s["market_price"] / s["entry"] - 1) * 100
+            limit_note = (
+                f"السعر الحالي: {s['market_price']:.6f} (أعلى من الدخول بـ {_gap:.2f}%)\n"
+                "↳ أدخل فقط إذا عاد السعر لمستوى الدخول، ولا تلاحق السعر.\n"
+            )
         return (
-            f"{rating_emoji} BUY SIGNAL — {s['symbol']}\n"
+            f"{risk_header}{rating_emoji} {title} — {s['symbol']}\n"
             f"التقييم: {s['rating']} ({s['score']}/100)\n\n"
             f"Entry: {s['entry']:.6f}\n"
+            f"{limit_note}"
             f"{zone_entry_line}"
             f"{trigger_line}"
             f"Stop Loss: {s['sl']:.6f}\n"
             f"TP1 ({tp1_lbl}, إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
             f"TP2 ({tp2_lbl}): {s['tp2']:.6f}\n"
             f"{tp3_line}\n"
-            f"Net RR: {s['net_rr']:.2f}\n"
-            f"Expected Value: {s['ev']:.3f}R\n\n"
+            f"Blended Net RR (بعد التكاليف): {TelegramNotifier._fmt(s.get('net_rr'))}\n"
+            f"EV تقديري (للمعلومة فقط، غير مُعاير): {TelegramNotifier._fmt(s.get('ev'), '+.3f')}R"
+            f" | P(win)≈{TelegramNotifier._fmt(s.get('p_win_est'), '.0%')}"
+            f" | التكلفة≈{TelegramNotifier._fmt(s.get('cost_r'))}R\n\n"
             f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
-            f"Sweep penetration: {s['sweep_penetration_atr']:.2f} ATR\n"
-            f"Displacement body: {s['displacement_body_atr']:.2f} ATR\n"
-            f"RVOL: {s['rvol'] if s['rvol'] is not None else 'N/A'}\n"
+            f"Entry Zone: {s.get('entry_zone_type', 'FVG')}\n"
+            f"{kl_line}"
+            f"{sweep_kl_line}"
+            f"{hist_line}"
+            f"Sweep penetration: {TelegramNotifier._fmt(s.get('sweep_penetration_atr'))} ATR\n"
+            f"Displacement body: {TelegramNotifier._fmt(s.get('displacement_body_atr'))} ATR\n"
+            f"RVOL: {TelegramNotifier._fmt(s.get('rvol'))}\n"
             f"BTC Regime: {s['btc_regime_status']} | Market Breadth: {s['breadth_pct']:.1f}%\n\n"
             f"⚠️ إشارة بحثية آلية وفق مواصفات استراتيجية غير مُثبتة الربحية بعد "
             f"(تتطلب Backtest/Walk-Forward قبل التداول الحقيقي)."
         )
-
+    @staticmethod
+    def _format_reversal(s: dict) -> str:
+        """رسالة إشارة الانعكاس بعد هبوط حاد (HIGH RISK دائمًا)."""
+        fm = TelegramNotifier._fmt
+        r = s.get("reversal") or {}
+        macro = "، ".join(_MACRO_WARNING_AR.get(w, w) for w in (s.get("macro_warnings") or []))
+        macro_line = f"⚠️ بيئة السوق العامة معاكسة: {macro}\n" if macro else ""
+        htf_line = "" if s.get("htf_trend_ok") else "⚠️ ضد اتجاه 4H: الانعكاس عكس الاتجاه الأكبر.\n"
+        tp3_line = f"TP3 (ارتداد 61.8%): {s['tp3']:.6f}\n" if s.get("tp3") else ""
+        kl_line = f"{s['key_level_note']}\n" if s.get("key_level_note") else ""
+        hist_line = f"{s['historical_low_note']}\n" if s.get("historical_low_note") else ""
+        wick_pct = (r.get("wick_ratio") or 0) * 100
+        return (
+            "🚨 إشارة عالية الخطورة (HIGH RISK) 🚨\n"
+            f"🔄 REVERSAL BUY — {s['symbol']}\n"
+            "انعكاس محتمل بعد هبوط حاد: شمعة رفض بذيل سفلي طويل وحجم غير معتاد.\n"
+            "الدخول عند إغلاق شمعة الرفض بلا تأكيد إضافي -- القرار على مسؤوليتك.\n\n"
+            f"Entry: {s['entry']:.6f}\n"
+            f"Stop Loss: {s['sl']:.6f} (المخاطرة {fm(s.get('risk_pct'))}%)\n"
+            f"TP1 (ارتداد 38.2% من الهبوط، حد أدنى 1R، إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
+            f"TP2 (ارتداد 50%، حد أدنى 2R): {s['tp2']:.6f}\n"
+            f"{tp3_line}\n"
+            f"Blended Net RR (بعد التكاليف): {fm(s.get('net_rr'))}\n\n"
+            f"الهبوط: {fm(r.get('drop_atr'), '.1f')} ATR ({fm(r.get('drop_pct'))}%)\n"
+            f"الذيل السفلي: {wick_pct:.0f}% من الشمعة ({fm(r.get('wick_atr'))} ATR)\n"
+            f"الحجم: {fm(r.get('volume_ratio'))}× المعتاد\n"
+            f"{kl_line}{hist_line}{macro_line}{htf_line}"
+            f"BTC Regime: {s.get('btc_regime_status')} | Market Breadth: {fm(s.get('breadth_pct'), '.1f')}%\n\n"
+            "⚠️ إشارة بحثية آلية غير مُثبتة الربحية (تتطلب Backtest قبل التداول الحقيقي)."
+        )
     # ------------------------------------------------------------------
     # 🆕 setup جديد (ترسل إلى قروب المتابعة)
     # ------------------------------------------------------------------
     def send_new_setup(self, symbol: str, setup, sweep: dict | None = None, displacement: dict | None = None) -> bool:
         extra = ""
+        if sweep and sweep.get("key_level"):
+            from key_levels import describe_key_sweep_ar
+            extra += "\n" + describe_key_sweep_ar(sweep)
+                    
         if sweep and displacement:
             extra = (
                 f"\nSweep: {sweep.get('penetration_atr', 0):.2f} ATR | "
