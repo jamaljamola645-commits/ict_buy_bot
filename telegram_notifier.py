@@ -36,6 +36,7 @@ class TelegramNotifier:
         self._last_breadth: Optional[dict] = None
         self._last_pending: int = 0
         self._last_cooldown: int = 0
+        self.buy_stats_fn = None   # تضبطه main.py عند تفعيل محرك Spot Buy (أمر /buystats)
         self._offset: int = 0
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -67,7 +68,12 @@ class TelegramNotifier:
     # ------------------------------------------------------------------
     def send_signal(self, signal: dict) -> Optional[int]:
         """يُرجع message_id لرسالة التوصية (لاستخدامه كـ reply لاحقًا)."""
-        text = self._format_reversal(signal) if signal.get("is_reversal") else self._format_signal(signal)
+        if signal.get("is_buy_engine"):
+            text = self._format_buy_signal(signal)
+        elif signal.get("is_reversal"):
+            text = self._format_reversal(signal)
+        else:
+            text = self._format_signal(signal)
         return self._send(self.signal_chat_id, text)
 
     def send_tp_hit(self, symbol: str, tp_level: str, tp_price: float,
@@ -181,6 +187,27 @@ class TelegramNotifier:
             f"⚠️ إشارة بحثية آلية وفق مواصفات استراتيجية غير مُثبتة الربحية بعد "
             f"(تتطلب Backtest/Walk-Forward قبل التداول الحقيقي)."
         )
+    @staticmethod
+    def _format_buy_signal(s: dict) -> str:
+        """رسالة إشارة محرك Spot Buy المستقل (buy_strategy/)."""
+        fm = TelegramNotifier._fmt
+        reasons = "\n".join(f"• {r}" for r in (s.get("reasons") or []))
+        return (
+            f"🟦 SPOT BUY SIGNAL — {s['symbol']}\n"
+            f"Strategy: {s.get('display_name') or s.get('strategy_name')}\n"
+            f"Market: {str(s.get('market_regime', '')).replace('_', ' ').title()} | TF: {s.get('timeframe', '15m')}\n"
+            f"Score: {fm(s.get('score'), '.0f')}/100 | Signal Quality: {s.get('grade')}\n\n"
+            f"Entry: {s['entry']:.6f}\n"
+            f"Stop Loss: {s['sl']:.6f} (-{fm(s.get('stop_pct'))}%)\n"
+            f"TP1 ({s.get('tp1_label', '')}): {s['tp1']:.6f} | {fm(s.get('rr_tp1'), '.1f')}R\n"
+            f"TP2 ({s.get('tp2_label', '')}): {s['tp2']:.6f} | {fm(s.get('rr_tp2'), '.1f')}R\n\n"
+            f"Position: {fm(s.get('position_usdt'))} USDT (qty {fm(s.get('position_qty'), '.6g')})\n"
+            f"Risk: {fm(s.get('risk_usdt'))} USDT\n\n"
+            f"Reason:\n{reasons}\n\n"
+            f"Invalidation: {s.get('invalidation', '')}\n\n"
+            "⚠️ Independent Spot engine (not SMC). Prices and sizes are estimates; strategy not backtested."
+        )
+
     @staticmethod
     def _format_reversal(s: dict) -> str:
         """رسالة إشارة الانعكاس بعد هبوط حاد (HIGH RISK دائمًا)."""
@@ -364,6 +391,11 @@ class TelegramNotifier:
                 self.send_text(str(chat_id), self._format_breadth_text(self._last_breadth))
             else:
                 self.send_text(str(chat_id), "⚠️ لا توجد بيانات Breadth متاحة حالياً (انتظر دورة مسح كاملة).")
+        elif text.startswith("/buystats"):
+            if self.buy_stats_fn:
+                self.send_text(str(chat_id), self.buy_stats_fn())
+            else:
+                self.send_text(str(chat_id), "⚠️ محرك Spot Buy غير مفعّل.")
         elif text.startswith("/watch"):
             self.send_text(
                 str(chat_id),
