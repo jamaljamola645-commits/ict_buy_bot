@@ -106,7 +106,9 @@ def capitulation_data(final_close=96.2, climax_vol=6000.0, lower_low_after=False
     if lower_low_after:
         tail[8] = (95.3, 95.7, 92.9, 95.6, 800)   # قاع أدنى بعد الذروة
     m15 = frame(hist + tail, END_15M, 15)
-    return SymbolData(symbol="TEST/USDT", df15=m15, df1h=h1, df4h=df4h_flat(100.0, low_floor=97.5), btc_1h=btc_flat())
+    df4h = df4h_flat(100.0, low_floor=97.5)
+    df4h.iloc[-30, df4h.columns.get_loc("low")] = 93.6       # دعم حقيقي سابق قرب قاع الذروة (93.5)
+    return SymbolData(symbol="TEST/USDT", df15=m15, df1h=h1, df4h=df4h, btc_1h=btc_flat())
 
 
 # ----------------------------------------------------------------------
