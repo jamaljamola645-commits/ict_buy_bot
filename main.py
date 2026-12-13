@@ -32,6 +32,7 @@ import os
 import threading
 import pandas as pd
 from http.server import HTTPServer, BaseHTTPRequestHandler
+from collections import deque
 from dataclasses import dataclass, field
 from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since, log_buy_event
 from trade_tracker import add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades
@@ -146,7 +147,7 @@ class RuntimeCache:
     df_4h_cache: dict = field(default_factory=dict)  # symbol -> (df, fetched_at)
     cycle_count: int = 0
     last_regime_log_ts: float = 0.0
-    prior_breadth_pct: float | None = None  # جديد: آخر breadth_pct استُخدم فعليًا، لتفعيل شرط تدهور الـbreadth ضمن compute_btc_regime
+    breadth_history: deque = field(default_factory=deque)  # (ts, breadth_pct) لقياس تدهور الـbreadth ضمن compute_btc_regime
     level_cache: KeyLevelsCache = field(default_factory=KeyLevelsCache)
     buy_engine: object = None   # محرك Spot Buy المستقل (None = معطّل أو فشل بناؤه؛ SMC يعمل بدونه)
     btc_1h: object = None       # آخر شموع BTC 1H جلبتها دورة SMC (يعيد المحرك الجديد استخدامها بلا طلب إضافي)
@@ -160,6 +161,14 @@ def get_cached_4h(exchange, symbol: str, cache: RuntimeCache):
     df = exchange.fetch_ohlcv_df(symbol, "4h", limit=Config.HTF_4H_CANDLES)
     cache.df_4h_cache[symbol] = (df, now)
     return df
+
+
+def recent_breadth_peak(cache: RuntimeCache, now: float) -> float | None:
+    """أعلى breadth_pct خلال آخر SHOCK_BREADTH_LOOKBACK_MINUTES دقيقة (None إن لا يوجد تاريخ بعد)."""
+    history = cache.breadth_history
+    while history and now - history[0][0] > Config.SHOCK_BREADTH_LOOKBACK_MINUTES * 60:
+        history.popleft()
+    return max((pct for _, pct in history), default=None)
 
 
 def get_or_refresh_breadth(exchange, universe: list[str], cache: RuntimeCache) -> dict:
@@ -658,11 +667,14 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
     btc_1h = exchange.fetch_ohlcv_df(Config.BTC_SYMBOL, "1h", limit=Config.BTC_1H_CANDLES)
     cache.btc_1h = btc_1h   # للقراءة فقط من المحرك الجديد (لا يغيّر شيئًا في منطق SMC)
     breadth_min_recent = get_breadth_min_since(Config.RECOVERY_LOOKBACK_HOURS)
+    # المقارنة بأعلى قيمة خلال الساعة الأخيرة، لا بالدورة السابقة (الـbreadth يُحدَّث كل 15 دقيقة فقط)
+    now_ts = time.time()
+    breadth_peak = recent_breadth_peak(cache, now_ts)
     regime = compute_btc_regime(
-        btc_1h, breadth_pct=breadth["breadth_pct"], prior_breadth_pct=cache.prior_breadth_pct,
+        btc_1h, breadth_pct=breadth["breadth_pct"], prior_breadth_pct=breadth_peak,
         breadth_min_recent=breadth_min_recent,
     )
-    cache.prior_breadth_pct = breadth["breadth_pct"]  # يُحدَّث بعد الاستخدام مباشرة -- يصبح "breadth الدورة السابقة" للمرة القادمة
+    cache.breadth_history.append((now_ts, breadth["breadth_pct"]))  # يُضاف بعد الاستخدام
 
     _log_regime_if_due(regime, breadth, cache)
 
