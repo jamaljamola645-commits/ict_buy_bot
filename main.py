@@ -687,7 +687,6 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
         regime["shock"]
         or (not regime["trend_ok"] and not regime.get("recovery_mode"))
         or not regime["vol_regime_ok"]
-        or breadth["breadth_pct"] < Config.BREADTH_WEAK_MIN
     )
     if regime.get("recovery_mode"):
         log.info(f"🔄 وضع التعافي مفعّل (ارتداد Breadth {regime.get('breadth_rebound_pp'):.1f} نقطة) -> يستمر المسح.")
