@@ -493,7 +493,7 @@ def iter_key_level_sweeps(df_15m, atr14, levels):
             for r in range(i, min(n - 1, i + max_reclaim) + 1):
                 atr_r = atrs[r] if (atrs[r] == atrs[r] and atrs[r] > 0) else atr_i
                 if closes[r] > p + buf * atr_r:
-                    sweep_low = float(lows[i: r + 1].min())
+                    sweep_low = float(lows[w0: r + 1].min())   # يشمل ذيولًا أعمق سبقت شمعة الكسر
                     pen_atr = (p - sweep_low) / atr_i
                     if min_pen <= pen_atr <= max_pen:
                         yield {
