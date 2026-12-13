@@ -56,13 +56,14 @@ class Config:
     SHOCK_VOL_ZSCORE_MIN = 2.0
     SHOCK_DOWN_DISPLACEMENT_ATR_MULT = 0.6   # شمعة هابطة كبيرة (نفس معيار الـdisplacement لكن هبوطي)
     SHOCK_BREADTH_DROP_PP = 10.0     # هبوط breadth بأكثر من 10 نقطة مئوية خلال نافذة قصيرة = تدهور
+    SHOCK_BREADTH_LOOKBACK_MINUTES = 60   # يُقاس الهبوط من أعلى Breadth خلال هذه النافذة
 
     # ------------------------------------------------------------------
     # 1) Market Breadth
     # ------------------------------------------------------------------
     BREADTH_EMA_PERIOD = 200          # % من الأصول فوق EMA200 على 4H
     BREADTH_STRONG_MIN = 55.0         # Breadth >= 55% -> سوق قوي
-    BREADTH_WEAK_MIN = 40.0           # Breadth < 40% -> سوق ضعيف (لا تداول)
+    BREADTH_WEAK_MIN = 40.0           # Breadth < 40% -> سوق ضعيف (يُقبل فقط Score >= BREADTH_WEAK_MIN_SCORE)
     ALLOW_HIGH_RISK_MACRO_SIGNALS = False
     ALLOW_RECOVERY_MODE = True          # وضع التعافي: يرفع حجب اتجاه BTC البطيء بعد تصحيح حاد إذا استقر السوق
     RECOVERY_MIN_BREADTH_PCT = 55.0     # حد أدنى لاتساع السوق في وضع التعافي
@@ -223,6 +224,7 @@ class Config:
     TP2_MIN_R = 2.0              # أقرب قمة بنيوية تعطي على الأقل 2R إجمالي
     TP2_FALLBACK_R = 2.5         # إن لم توجد قمة مناسبة: الهدف = الدخول + 2.5R
     BREADTH_MEDIUM_MIN_SCORE = 70   # عند Breadth متوسط يكفي Score >= 70 بدل 80
+    BREADTH_WEAK_MIN_SCORE = 75     # عند Breadth ضعيف (< BREADTH_WEAK_MIN) يُشترط Score >= 75
     # === منطق الأهداف/الوقف الموحّد لكل مناطق الدخول ===
     USE_FIB_TARGETS = True                                  # False = الرجوع للمنطق القديم (1R + سيولة 4H، بلا TP3)
     FIB_TARGETS_ZONES = {"FVG", "OB", "BREAKER", "OTE"}     # اجعلها {"OTE"} لحصرها في OTE فقط
