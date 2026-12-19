@@ -35,7 +35,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from collections import deque
 from dataclasses import dataclass, field
 from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since, log_buy_event
-from trade_tracker import add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades
+from trade_tracker import add_trade as _tracker_add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
 # ================================================================
@@ -94,6 +94,33 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 log = logging.getLogger("ICT-Buy-Bot")
+
+
+def add_trade(t: dict) -> bool:
+    """يحفظ الصفقة للمتابعة (trade_tracker) ثم يرسلها للتنفيذ التلقائي على Binance إن كان AUTO_TRADE=1.
+    كل مسارات الإشارات (SMC / الانعكاس / محرك Spot Buy) تمر من هنا بعد وصول الرسالة فعلياً، فلا حاجة لتعديلها.
+    أي فشل في التنفيذ لا يؤثر على البوت أبداً."""
+    saved = _tracker_add_trade(t)
+    if os.getenv("AUTO_TRADE") == "1":
+        try:
+            import auto_trade
+            auto_trade.submit(t)
+        except Exception as e:
+            log.warning(f"{t.get('symbol')}: تعذّر تمرير الإشارة للتنفيذ التلقائي ({e})")
+    return saved
+
+
+def _auto_trade_setup(notifier) -> None:
+    if os.getenv("AUTO_TRADE") != "1":
+        return
+    try:
+        import auto_trade, binance_exec
+        auto_trade.set_notifier(notifier)
+        auto_trade.start_housekeeping()
+        log.info(f"🤖 التنفيذ التلقائي مفعّل على Binance [{binance_exec.ENV}]")
+        notifier.send_text(notifier.state_chat_id, f"🤖 التنفيذ التلقائي مفعّل [{binance_exec.ENV}]")
+    except Exception as e:
+        log.exception(f"تعذّر تفعيل التنفيذ التلقائي ({e}) -- يستمر البوت بدونه.")
 
 # ----------------------------------------------------------------------
 # ثوابت تُقرأ من config.py إن وُجدت، وإلا تُستخدم هذه الافتراضيات مباشرة
@@ -745,6 +772,7 @@ def main():
         state_chat = state_chat or signal_chat
     
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
+    _auto_trade_setup(notifier)
     
     notifier.start_polling()
     log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch)")
