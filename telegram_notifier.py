@@ -22,6 +22,7 @@ _MACRO_WARNING_AR = {
     "btc_trend_not_ok": "اتجاه البيتكوين غير مناسب",
     "btc_volatility_not_ok": "تقلب البيتكوين خارج النطاق المقبول",
     "breadth_weak": "اتساع السوق ضعيف",
+    "htf_counter_trend": "هيكل العملة على 4H هابط/غير صاعد (انعكاس ضد الاتجاه الأكبر)",
 }
 class TelegramNotifier:
     def __init__(self, bot_token: str, signal_chat_id: str, state_chat_id: str):
@@ -125,7 +126,7 @@ class TelegramNotifier:
             risk_header = (
                 "⚠️ إشارة عالية الخطورة (HIGH RISK) ⚠️\n"
                 f"السبب: {reasons}\n"
-                "الإشارة اجتازت الشروط الفنية لكن بيئة السوق العامة معاكسة -- القرار على مسؤوليتك.\n\n"
+                "الإشارة اجتازت الشروط الفنية لكن بيئة السوق أو هيكل العملة على 4H معاكس -- القرار على مسؤوليتك.\n\n"
             )
             title = "HIGH RISK BUY SIGNAL"
         elif s.get("is_recovery"):
