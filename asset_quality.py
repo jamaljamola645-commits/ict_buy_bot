@@ -47,10 +47,12 @@ def check_asset_quality(
     order_book: dict,
     daily_quote_volume_history: pd.Series | None,
     listing_age_days: float | None = None,
+    tick_size: float | None = None,
 ) -> dict:
     """
     order_book: {"bids": [[price, qty], ...], "asks": [[price, qty], ...]}
     daily_quote_volume_history: سلسلة الحجم اليومي (بالـUSDT) لهذا الأصل لحساب الـpercentile.
+    tick_size: أصغر خطوة سعرية الحقيقية للرمز (من Binance). إن لم تُمرَّر يبقى فحص السبريد صارمًا كما كان.
     """
     bids = order_book.get("bids") or []
     asks = order_book.get("asks") or []
@@ -67,6 +69,12 @@ def check_asset_quality(
     mid = (best_bid + best_ask) / 2.0
     spread_pct = (best_ask - best_bid) / mid * 100.0
 
+    # السبريد بالـticks: tick واحد هو أصغر سبريد ممكن على الإطلاق. في العملات الرخيصة
+    # (سعرها ~0.001) يساوي tick واحد ~0.10% فقط بسبب دقة السعر، لا بسبب ضعف السيولة.
+    spread_ticks = None
+    if tick_size and tick_size > 0:
+        spread_ticks = (best_ask - best_bid) / tick_size
+
     impact_pct = estimate_execution_impact(asks, Config.PLANNED_TRADE_USDT, mid)
 
     if daily_quote_volume_history is not None and len(daily_quote_volume_history) >= 5:
@@ -80,9 +88,14 @@ def check_asset_quality(
     if listing_age_days is not None:
         not_newly_listed = listing_age_days >= Config.MIN_LISTING_AGE_DAYS
 
+    spread_ok = spread_pct <= Config.MAX_SPREAD_PCT
+    if not spread_ok and spread_ticks is not None and round(spread_ticks) <= 1:
+        # سبريد = tick واحد بالضبط: يُقبل ما دام ضمن الحد الأعلى المنفصل (يبقى فحص العمق/الحجم كما هو)
+        spread_ok = spread_pct <= Config.MAX_SPREAD_PCT_ONE_TICK
+
     checks = {
         "quote_volume_ok": quote_volume_24h >= Config.MIN_QUOTE_VOLUME_24H,
-        "spread_ok": spread_pct <= Config.MAX_SPREAD_PCT,
+        "spread_ok": spread_ok,
         "depth_ok": impact_pct <= Config.MAX_EXECUTION_IMPACT_PCT,
         "volume_percentile_ok": (vol_percentile is None) or (vol_percentile >= Config.MIN_VOLUME_PERCENTILE),
         "not_newly_listed": not_newly_listed,
@@ -93,6 +106,7 @@ def check_asset_quality(
     return {
         "passed": passed,
         "spread_pct": spread_pct,
+        "spread_ticks": spread_ticks,
         "impact_pct": impact_pct,
         "volume_percentile": vol_percentile,
         "quote_volume_24h": quote_volume_24h,
