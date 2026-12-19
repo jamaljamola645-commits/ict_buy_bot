@@ -208,6 +208,33 @@ class ExchangeClient:
                 universe.append(symbol)
         return universe
 
+    def get_price_tick(self, symbol: str) -> float | None:
+        """
+        أصغر خطوة سعرية حقيقية للرمز (tick size) من بيانات Binance المُحمَّلة مسبقًا
+        (load_markets المُخزَّن -- بلا أي طلب شبكة إضافي). يُرجع None إن تعذّر تحديدها.
+        """
+        try:
+            market = self.load_markets().get(symbol) or {}
+            # 1) الأدق: فلتر PRICE_FILTER الخام من Binance
+            for f in (market.get("info") or {}).get("filters") or []:
+                if f.get("filterType") == "PRICE_FILTER":
+                    tick = float(f.get("tickSize") or 0)
+                    if tick > 0:
+                        return tick
+            # 2) بديل: precision["price"] -- tick size مباشرة في وضع TICK_SIZE،
+            #    أو عدد خانات عشرية في وضع DECIMAL_PLACES
+            prec = (market.get("precision") or {}).get("price")
+            if prec:
+                prec = float(prec)
+                if getattr(self.exchange, "precisionMode", None) == ccxt.TICK_SIZE or prec < 1:
+                    return prec if prec > 0 else None
+                return 10.0 ** (-int(prec))
+        except ExchangeBackoffError:
+            raise
+        except Exception as e:
+            log.warning(f"{symbol}: تعذّر تحديد tick size: {e}")
+        return None
+
     def get_listing_age_days(self, symbol: str) -> float | None:
         """
         تقدير عمر الإدراج، مع كاش دائم لعمر تشغيل العملية -- عمر الإدراج لا
