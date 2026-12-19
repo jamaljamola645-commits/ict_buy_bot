@@ -291,6 +291,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     order_book=order_book,
                     daily_quote_volume_history=None,
                     listing_age_days=exchange.get_listing_age_days(symbol),
+                    tick_size=exchange.get_price_tick(symbol),
                 )
 
                 # جديد: حساب RVOL الفعلي بدل rvol_val=None الثابت. يتطلب نافذة
@@ -546,6 +547,7 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
                 order_book=order_book,
                 daily_quote_volume_history=None,
                 listing_age_days=exchange.get_listing_age_days(symbol),
+                tick_size=exchange.get_price_tick(symbol),
             )
             try:
                 levels = cache.level_cache.ensure(exchange, symbol) if getattr(Config, "KEY_LEVELS_ENABLED", False) else None
