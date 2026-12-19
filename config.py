@@ -65,6 +65,9 @@ class Config:
     BREADTH_STRONG_MIN = 55.0         # Breadth >= 55% -> سوق قوي
     BREADTH_WEAK_MIN = 40.0           # Breadth < 40% -> سوق ضعيف (يُقبل فقط Score >= BREADTH_WEAK_MIN_SCORE)
     ALLOW_HIGH_RISK_MACRO_SIGNALS = False
+    # True = فشل هيكل 4H الخاص بالعملة (htf_bullish_structure) لا يلغي الإشارة، بل تُوسَم HIGH RISK
+    # (htf_counter_trend). False = يعود السلوك القديم (بوابة إلزامية).
+    ALLOW_COUNTER_HTF_SIGNALS = True
     ALLOW_RECOVERY_MODE = True          # وضع التعافي: يرفع حجب اتجاه BTC البطيء بعد تصحيح حاد إذا استقر السوق
     RECOVERY_MIN_BREADTH_PCT = 55.0     # حد أدنى لاتساع السوق في وضع التعافي
     RECOVERY_BREADTH_REBOUND_PP = 10.0  # ارتداد الـBreadth (نقطة مئوية) عن أدنى قيمة خلال النافذة -- فرضية من سجل 48 ساعة
@@ -74,6 +77,9 @@ class Config:
     # ------------------------------------------------------------------
     MIN_QUOTE_VOLUME_24H = 5_000_000     # $10M
     MAX_SPREAD_PCT = 0.10                 # %
+    # العملات الرخيصة (سعرها ~0.001): tick واحد وحده قد يساوي ~0.10% فيُرفض السبريد الأدنى الممكن.
+    # يُقبل السبريد إن كان tick واحدًا فقط (tick size الحقيقي من Binance) وبشرط ألا يتجاوز هذا الحد.
+    MAX_SPREAD_PCT_ONE_TICK = 0.15        # %
     MIN_VOLUME_PERCENTILE = 30
     MAX_EXECUTION_IMPACT_PCT = 0.15       # % (حسب حجم الصفقة المخطط)
     PLANNED_TRADE_USDT = float(os.getenv("PLANNED_TRADE_USDT", "200"))
