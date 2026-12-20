@@ -21,7 +21,7 @@ _MACRO_WARNING_AR = {
     "btc_shock": "صدمة هبوط في البيتكوين (BTC Shock)",
     "btc_trend_not_ok": "اتجاه البيتكوين غير مناسب",
     "btc_volatility_not_ok": "تقلب البيتكوين خارج النطاق المقبول",
-    "breadth_weak": "اتساع السوق ضعيف",
+    "breadth_weak": "اتساع السوق ضعيف (أقل من 40%) -- سوق هابط عمومًا",
     "htf_counter_trend": "هيكل العملة على 4H هابط/غير صاعد (انعكاس ضد الاتجاه الأكبر)",
 }
 class TelegramNotifier:
