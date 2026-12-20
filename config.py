@@ -229,6 +229,9 @@ class Config:
     OPPOSING_LIQUIDITY_MIN_PROMINENCE_ATR = 0.5
     TP2_MIN_R = 2.0              # أقرب قمة بنيوية تعطي على الأقل 2R إجمالي
     TP2_FALLBACK_R = 2.5         # إن لم توجد قمة مناسبة: الهدف = الدخول + 2.5R
+    # False = اتساع السوق الضعيف/المتوسط لا يرفض الإشارة: تُقبل بوسم HIGH RISK (breadth_weak) ويبقى تقييمها
+    # معتمدًا على الشروط الأساسية (SCORE_INVALID_MAX وEV وبقية البوابات). True = تُفعَّل حدود النتيجة أدناه.
+    ENFORCE_BREADTH_SCORE_GATE = False
     BREADTH_MEDIUM_MIN_SCORE = 70   # عند Breadth متوسط يكفي Score >= 70 بدل 80
     BREADTH_WEAK_MIN_SCORE = 75     # عند Breadth ضعيف (< BREADTH_WEAK_MIN) يُشترط Score >= 75
     # === منطق الأهداف/الوقف الموحّد لكل مناطق الدخول ===
