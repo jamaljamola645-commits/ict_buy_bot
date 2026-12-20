@@ -1,4 +1,4 @@
-"""تنفيذ الإشارات على Binance Spot (Testnet افتراضياً) عبر OTOCO:
+"""تنفيذ الإشارات على Binanc e Spot (Testnet افتراضياً) عبر OTOCO:
 أمر شراء LIMIT، وعند تنفيذه تُفعَّل تلقائياً أوامر الهدف (LIMIT_MAKER) ووقف الخسارة (STOP_LOSS_LIMIT)."""
 import os, time, hmac, hashlib, urllib.parse, logging
 from decimal import Decimal, ROUND_DOWN
