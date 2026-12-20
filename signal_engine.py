@@ -29,6 +29,7 @@ from risk_engine import (
 )
 from scoring import (
     compute_quality_score,
+    rescale_without_component,
     score_market_regime,
     score_htf_trend,
     score_liquidity_sweep,
@@ -268,23 +269,32 @@ def build_signal(
         "key_level": score_key_level(kl_ctx),
     }
     score = compute_quality_score(components)
+    if "htf_counter_trend" in macro_warnings:
+        # هيكل 4H معاكس سُمح به كإشارة HIGH RISK: لا نُعاقبه مرة ثانية بخسارة 20 نقطة htf_trend
+        score = rescale_without_component(score, "htf_trend")
     ev = compute_trade_ev(score["total"], net_rr, cost_r)
     p_win_est = estimate_win_probability(score["total"])
     if Config.REQUIRE_POSITIVE_EV and ev <= 0:
         return {"rejected": True, "reason": "non_positive_expected_value", "ev": ev, "score": score, "net_rr": net_rr, **trade_levels}
 
-    # بوابة جودة عند breadth متوسط (40-55%): تُقبَل فقط إشارات STRONG/PREMIUM.
-    # هذا هو التطبيق الفعلي لسياسة "بين 40 و55: يسمح فقط بأعلى جودة setups"
-    # الموصوفة في تعليق config.py -- كانت محسوبة كمتغير high_quality_only في
-    # main.py دون أي استخدام فعلي في أي قرار قبل هذا التعديل.
+    # بوابة النتيجة حسب اتساع السوق (Market Breadth) -- معطّلة افتراضيًا (ENFORCE_BREADTH_SCORE_GATE=False):
+    # الاتساع الضعيف يظهر كوسم HIGH RISK (breadth_weak في compute_macro_warnings) ولا يرفض الإشارة.
+    #   breadth >= BREADTH_STRONG_MIN (55%)  : لا شرط إضافي
+    #   BREADTH_WEAK_MIN <= breadth < 55%    : متوسط -> النتيجة >= BREADTH_MEDIUM_MIN_SCORE
+    #   breadth < BREADTH_WEAK_MIN (40%)     : ضعيف  -> النتيجة >= BREADTH_WEAK_MIN_SCORE
     breadth_pct = breadth.get("breadth_pct", 0.0)
-    medium_breadth = breadth_pct < Config.BREADTH_STRONG_MIN   # متوسط أو ضعيف: يتطلب Score >= BREADTH_MEDIUM_MIN_SCORE
-    if medium_breadth and score["total"] < Config.BREADTH_MEDIUM_MIN_SCORE:
-        return {"rejected": True, "reason": "breadth_medium_requires_strong_setup", "score": score, "net_rr": net_rr, **trade_levels}
-   
-    # اتساع ضعيف (< 40%): لا رفض مطلق، لكن يُشترط تقييم أعلى (الإشارة تُوسَم HIGH RISK أصلًا)
-    if breadth_pct < Config.BREADTH_WEAK_MIN and score["total"] < Config.BREADTH_WEAK_MIN_SCORE:
-        return {"rejected": True, "reason": "breadth_weak_requires_score_75", "score": score, "net_rr": net_rr, **trade_levels}
+    if breadth_pct < Config.BREADTH_WEAK_MIN:
+        gate_reason, score_required = "breadth_weak_requires_min_score", Config.BREADTH_WEAK_MIN_SCORE
+    elif breadth_pct < Config.BREADTH_STRONG_MIN:
+        gate_reason, score_required = "breadth_medium_requires_min_score", Config.BREADTH_MEDIUM_MIN_SCORE
+    else:
+        gate_reason, score_required = None, None
+    if (getattr(Config, "ENFORCE_BREADTH_SCORE_GATE", False)
+            and score_required is not None and score["total"] < score_required):
+        return {
+            "rejected": True, "reason": gate_reason, "score": score, "net_rr": net_rr,
+            "score_required": score_required, "breadth_pct": breadth_pct, **trade_levels,
+        }
 
     if score["total"] < Config.SCORE_INVALID_MAX:
         return {"rejected": True, "reason": "score_below_invalid_threshold", "score": score, "net_rr": net_rr, **trade_levels}
