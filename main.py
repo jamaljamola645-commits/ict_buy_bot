@@ -35,7 +35,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from collections import deque
 from dataclasses import dataclass, field
 from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since, log_buy_event
-from trade_tracker import add_trade as _tracker_add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades
+from trade_tracker import add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
 # ================================================================
@@ -72,6 +72,38 @@ def run_health_server():
 health_thread = threading.Thread(target=run_health_server, daemon=True)
 health_thread.start()
 
+# ----------------------------------------------------------------
+# منع الإيقاف التلقائي على الخطة المجانية في Render (يُوقف الخدمة بعد 15 دقيقة بلا طلبات واردة).
+# خيط يرسل طلب GET إلى الرابط العام للخدمة نفسها كل 5 دقائق ليمرّ عبر بوابة Render فيُحسب طلبًا واردًا.
+# الرابط يُؤخذ تلقائيًا من RENDER_EXTERNAL_URL (تضبطه Render بنفسها)، أو من KEEPALIVE_URL يدويًا.
+# ملاحظة: لا يستطيع هذا الخيط إيقاظ الخدمة إن نامت أو ماتت العملية؛ للحماية الكاملة استخدم أيضًا
+# خدمة خارجية (UptimeRobot / cron-job.org) تضرب نفس الرابط.
+# ----------------------------------------------------------------
+KEEPALIVE_INTERVAL_SECONDS = int(os.environ.get("KEEPALIVE_INTERVAL_SECONDS", 300))
+
+
+def run_keepalive():
+    import urllib.request
+    klog = logging.getLogger("ICT-Buy-Bot.keepalive")
+    base = (os.environ.get("KEEPALIVE_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if not base:
+        klog.warning("⚠️ لا RENDER_EXTERNAL_URL ولا KEEPALIVE_URL -- لن يعمل keep-alive الداخلي.")
+        return
+    url = base + "/health"
+    klog.info(f"✅ Keep-alive يعمل: GET {url} كل {KEEPALIVE_INTERVAL_SECONDS}s")
+    time.sleep(60)  # انتظار اكتمال الإقلاع قبل أول طلب
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=20) as resp:
+                klog.debug(f"keep-alive: HTTP {resp.status}")
+        except Exception as e:
+            klog.warning(f"keep-alive فشل: {e}")
+        time.sleep(KEEPALIVE_INTERVAL_SECONDS)
+
+
+keepalive_thread = threading.Thread(target=run_keepalive, daemon=True)
+keepalive_thread.start()
+
 # ================================================================
 # 2. استيراد مكونات البوت الأساسية
 # ================================================================
@@ -94,33 +126,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 log = logging.getLogger("ICT-Buy-Bot")
-
-
-def add_trade(t: dict) -> bool:
-    """يحفظ الصفقة للمتابعة (trade_tracker) ثم يرسلها للتنفيذ التلقائي على Binance إن كان AUTO_TRADE=1.
-    كل مسارات الإشارات (SMC / الانعكاس / محرك Spot Buy) تمر من هنا بعد وصول الرسالة فعلياً، فلا حاجة لتعديلها.
-    أي فشل في التنفيذ لا يؤثر على البوت أبداً."""
-    saved = _tracker_add_trade(t)
-    if os.getenv("AUTO_TRADE") == "1":
-        try:
-            import auto_trade
-            auto_trade.submit(t)
-        except Exception as e:
-            log.warning(f"{t.get('symbol')}: تعذّر تمرير الإشارة للتنفيذ التلقائي ({e})")
-    return saved
-
-
-def _auto_trade_setup(notifier) -> None:
-    if os.getenv("AUTO_TRADE") != "1":
-        return
-    try:
-        import auto_trade, binance_exec
-        auto_trade.set_notifier(notifier)
-        auto_trade.start_housekeeping()
-        log.info(f"🤖 التنفيذ التلقائي مفعّل على Binance [{binance_exec.ENV}]")
-        notifier.send_text(notifier.state_chat_id, f"🤖 التنفيذ التلقائي مفعّل [{binance_exec.ENV}]")
-    except Exception as e:
-        log.exception(f"تعذّر تفعيل التنفيذ التلقائي ({e}) -- يستمر البوت بدونه.")
 
 # ----------------------------------------------------------------------
 # ثوابت تُقرأ من config.py إن وُجدت، وإلا تُستخدم هذه الافتراضيات مباشرة
@@ -152,11 +157,26 @@ REJECTION_REASONS_AR = {
     "non_positive_expected_value": "القيمة المتوقعة (EV) سلبية",
     "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
     "price_extended_chasing": "السعر ابتعد كثيرًا عن منطقة الدخول (مطاردة سعر)",
+    "breadth_medium_requires_min_score": "اتساع السوق متوسط (40-55%) والتقييم أقل من الحد المطلوب",
+    "breadth_weak_requires_min_score": "اتساع السوق ضعيف (أقل من 40%) والتقييم أقل من الحد المطلوب",
 }
 SECONDARY_WATCH_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر لمنطقة الدخول خلال النافذة الأساسية -- تم تمديد المراقبة",
     "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد خلال النافذة الأساسية -- تم تمديد المراقبة",
 }
+
+
+def _format_score_gate_details(signal: dict) -> str:
+    """تفاصيل رفض بوابة النتيجة (breadth): النتيجة والحد المطلوب والاتساع، ونتيجة ما قبل الاستبعاد إن وُجدت."""
+    score = signal.get("score") or {}
+    total = score.get("total")
+    required = signal.get("score_required")
+    if total is None or required is None:
+        return ""
+    text = f"score {total:.1f} < {required:g} | breadth {signal.get('breadth_pct', 0.0):.1f}%"
+    if score.get("rescaled_without") == "htf_trend":
+        text += f" | بدون نقاط HTF (الأصلية {score.get('raw_total'):.1f})"
+    return text
 
 
 def _format_hard_gate_failures(signal: dict) -> str:
@@ -406,6 +426,8 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     log.info(f"{symbol}: تم رفض الإشارة عند التفعيل -> {signal.get('reason')}")
                     reason_ar = REJECTION_REASONS_AR.get(signal.get("reason"), signal.get("reason", "غير معروف"))
                     details = _format_hard_gate_failures(signal) if signal.get("reason") == "hard_gate_failed" else ""
+                    if signal.get("reason") in ("breadth_medium_requires_min_score", "breadth_weak_requires_min_score"):
+                        details = _format_score_gate_details(signal)
                     if signal.get("reason") == "price_extended_chasing":
                         details = f"entry={signal.get('entry'):.6f} | zone_high={signal.get('zone_high'):.6f}"
                     notifier.send_rejected(symbol, reason_ar, details)
@@ -772,7 +794,6 @@ def main():
         state_chat = state_chat or signal_chat
     
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
-    _auto_trade_setup(notifier)
     
     notifier.start_polling()
     log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch)")
