@@ -137,15 +137,40 @@ def compute_quality_score(components: dict) -> dict:
         total += contribution
 
     total = round(min(total, 100.0), 2)
-    if total < Config.SCORE_INVALID_MAX:
-        rating = "INVALID"
-    elif total < Config.SCORE_WEAK_MAX:
-        rating = "WEAK"
-    elif total < Config.SCORE_MODERATE_MAX:
-        rating = "MODERATE"
-    elif total < Config.SCORE_STRONG_MAX:
-        rating = "STRONG"
-    else:
-        rating = "PREMIUM"
+    return {"total": total, "rating": _rating_for(total), "breakdown": breakdown}
 
-    return {"total": total, "rating": rating, "breakdown": breakdown}
+
+def _rating_for(total: float) -> str:
+    if total < Config.SCORE_INVALID_MAX:
+        return "INVALID"
+    if total < Config.SCORE_WEAK_MAX:
+        return "WEAK"
+    if total < Config.SCORE_MODERATE_MAX:
+        return "MODERATE"
+    if total < Config.SCORE_STRONG_MAX:
+        return "STRONG"
+    return "PREMIUM"
+
+
+def rescale_without_component(score: dict, key: str) -> dict:
+    """
+    يعيد حساب النتيجة بعد استبعاد مكوّن واحد (وزنه يُحذف من المقام أيضًا)، بحيث تُقاس الإشارة
+    على بقية المكوّنات فقط: total = (مجموع المكوّنات بدون key) / (مجموع الأوزان - وزن key) * 100.
+    تُستخدم للإشارات الموسومة htf_counter_trend حتى لا تُعاقَب مرتين على هيكل 4H
+    (مرة بالبوابة المخففة ومرة بخسارة نقاط htf_trend).
+    """
+    weights = Config.SCORE_WEIGHTS
+    w_key = weights.get(key, 0)
+    denom = sum(weights.values()) - w_key
+    if denom <= 0:
+        return score
+    raw_without = sum(v for k, v in score["breakdown"].items() if k != key)
+    total = round(min(raw_without / denom * 100.0, 100.0), 2)
+    breakdown = {k: v for k, v in score["breakdown"].items() if k != key}
+    return {
+        "total": total,
+        "rating": _rating_for(total),
+        "breakdown": breakdown,
+        "rescaled_without": key,
+        "raw_total": score["total"],
+    }
