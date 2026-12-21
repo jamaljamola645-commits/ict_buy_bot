@@ -13,15 +13,15 @@ BASE = {"demo": "https://demo-api.binance.com",
 if ENV == "live" and os.getenv("ALLOW_LIVE") != "1":
     # حماية: لا تنفيذ بأموال حقيقية إلا بتأكيد صريح
     raise RuntimeError("BINANCE_ENV=live يتطلب ALLOW_LIVE=1 صراحةً")
-KEY = os.getenv("BINANCE_API_KEY", "")
-SECRET = os.getenv("BINANCE_API_SECRET", "")
+KEY = os.getenv("BINANCE_API_KEY1", "")
+SECRET = os.getenv("BINANCE_API_SECRET1", "")
 # رسوم الشراء تُخصم من العملة المشتراة، فنُنقص كمية أمر البيع قليلاً
 FEE_BUFFER = Decimal(os.getenv("FEE_BUFFER", "0.0015"))
 
 
 def _call(method, path, params=None, signed=True):
     if signed and not (KEY and SECRET):
-        raise RuntimeError("BINANCE_API_KEY / BINANCE_API_SECRET غير مضبوطة")
+        raise RuntimeError("BINANCE_API_KEY1 / BINANCE_API_SECRET1 غير مضبوطة")
     params = dict(params or {})
     if signed:
         params["timestamp"] = int(time.time() * 1000)
