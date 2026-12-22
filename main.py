@@ -671,6 +671,12 @@ def build_buy_engine(exchange, state, notifier, cache: RuntimeCache):
         log.info("المحرك الجديد (Spot Buy) معطّل (BUY_ENGINE_ENABLED=false).")
         return None
     try:
+        # المجلد buy_strategy موجود داخل buy_engine_update/ وليس في الجذر: نضيفه لمسار الاستيراد
+        # (append لا insert، كي لا يحجب أي ملف في الجذر يحمل الاسم نفسه).
+        import sys as _sys
+        _be_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "buy_engine_update")
+        if os.path.isdir(_be_dir) and _be_dir not in _sys.path:
+            _sys.path.append(_be_dir)
         from buy_strategy import BuyEngine, ExchangeDataProvider, BuyStateManager, stats as buy_stats
         provider = ExchangeDataProvider(
             exchange, BuyConfig, get_4h_fn=lambda sym: get_cached_4h(exchange, sym, cache),
