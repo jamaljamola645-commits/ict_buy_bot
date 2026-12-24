@@ -85,6 +85,18 @@ ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS position_usdt DOUBLE PRECISIO
 ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS signal_id TEXT;
 ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_active_trades_source ON active_trades (source);
+
+-- نتيجة الصفقة للباكتست: OPEN (جارية/لم تُحسم) | SUCCESS (بلغت TP1 قبل الوقف) | LOSS (ضُرب الوقف قبل TP1)
+-- | NOT_ENTERED (إشارة Limit لم تُملأ: فاتت الفرصة MISSED أو انتهت صلاحيتها -- ليست صفقة فعلية).
+-- القرار لا يتغيّر بعد حسمه: صفقة بلغت TP1 ثم ضُرب وقفها لاحقًا تبقى SUCCESS.
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS result TEXT NOT NULL DEFAULT 'OPEN';
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS result_ts TEXT;
+CREATE INDEX IF NOT EXISTS idx_active_trades_result ON active_trades (result);
+-- ترحيل الصفوف القديمة (آمن للتكرار: يمسّ فقط الصفوف التي ما زالت OPEN)
+UPDATE active_trades SET result = 'SUCCESS' WHERE result = 'OPEN' AND tp1_hit;
+UPDATE active_trades SET result = 'LOSS' WHERE result = 'OPEN' AND status = 'CLOSED' AND closed_reason = 'SL';
+UPDATE active_trades SET result = 'NOT_ENTERED'
+    WHERE result = 'OPEN' AND closed_reason IN ('MISSED', 'UNFILLED_EXPIRED');
 """
 
 _schema_ready = False
@@ -96,7 +108,8 @@ _dirty_ckpt: set = set()             # صفقات تقدّم last_candle_ts له
 _pending_flag: bool | None = None    # None = مجهول، True = يوجد تنبيه معلّق، False = لا يوجد
 _pending_slot = -1
 _buy_cache: dict = {}                # days -> (slot, rows)
-_UPDATABLE = {"tp1_hit", "tp2_hit", "tp3_hit", "last_candle_ts", "status", "closed_reason", "filled", "fill_ts"}
+_UPDATABLE = {"tp1_hit", "tp2_hit", "tp3_hit", "last_candle_ts", "status", "closed_reason", "filled", "fill_ts",
+              "result", "result_ts"}
 _MAX_ALERT_ATTEMPTS = 60   # ~60 دورة (≈ ساعة) ثم يُعلَّم FAILED ويُسجَّل خطأ
 
 
@@ -330,7 +343,7 @@ def _process_candles(t: dict, candles) -> None:
                 fields = {"filled": True, "fill_ts": last_ts, "last_candle_ts": last_ts}
                 alerts = [{"kind": "FILL", "price": entry}]
                 if stopped:
-                    fields.update(status="CLOSED", closed_reason="SL")
+                    fields.update(status="CLOSED", closed_reason="SL", result="LOSS", result_ts=last_ts)
                     alerts.append({"kind": "SL", "price": sl, "breakeven": False})
                 if not _apply(t, fields, alerts):
                     return   # لم يُحفظ شيء: تُعاد معالجة هذه الشمعة في الدورة القادمة
@@ -340,7 +353,8 @@ def _process_candles(t: dict, candles) -> None:
                 continue
             if high >= float(t["tp1"]):
                 # بلغ السعر TP1 دون أن يعود لمستوى الدخول: الفرصة فاتت
-                _apply(t, {"status": "CLOSED", "closed_reason": "MISSED", "last_candle_ts": last_ts},
+                _apply(t, {"status": "CLOSED", "closed_reason": "MISSED", "last_candle_ts": last_ts,
+                           "result": "NOT_ENTERED", "result_ts": last_ts},
                        [{"kind": "MISSED", "price": float(t["tp1"])}])
                 return
             continue
@@ -357,6 +371,10 @@ def _process_candles(t: dict, candles) -> None:
 
         if low <= stop:
             fields.update(status="CLOSED", closed_reason="BE" if be_active else "SL")
+            # النتيجة: بلغت TP1 قبل هذا الوقف؟ SUCCESS (تبقى) وإلا LOSS. لا تُعدَّل نتيجة SUCCESS محسومة سابقًا.
+            res = "SUCCESS" if flags["tp1_hit"] else "LOSS"
+            if t.get("result") != res:
+                fields.update(result=res, result_ts=last_ts)
             alerts.append({"kind": "SL", "price": stop, "breakeven": be_active})
             finished = True
         else:
@@ -364,6 +382,8 @@ def _process_candles(t: dict, candles) -> None:
                 if not new_flags[key] and high >= price:
                     new_flags[key] = True
                     fields[key] = True
+                    if key == "tp1_hit" and t.get("result") != "SUCCESS":
+                        fields.update(result="SUCCESS", result_ts=last_ts)   # أول هدف تحقق قبل الوقف
                     note = "انقل الوقف إلى سعر الدخول (Breakeven)" if (be_mode and lvl == "TP1") else None
                     alerts.append({"kind": "TP", "level": lvl, "price": price, "note": note})
             if new_flags[levels[-1][2]]:
@@ -384,7 +404,7 @@ def _process_candles(t: dict, candles) -> None:
         if hours > 0 and t.get("created_at") is not None:
             age_h = (pd.Timestamp.now(tz="UTC") - _to_utc(t["created_at"])).total_seconds() / 3600.0
             if age_h > hours:
-                fields = {"status": "CLOSED", "closed_reason": "UNFILLED_EXPIRED"}
+                fields = {"status": "CLOSED", "closed_reason": "UNFILLED_EXPIRED", "result": "NOT_ENTERED"}
                 if last_ts is not None:
                     fields["last_candle_ts"] = last_ts
                 _apply(t, fields, [{"kind": "UNFILLED_EXPIRED", "price": entry}])
