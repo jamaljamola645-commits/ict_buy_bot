@@ -23,7 +23,7 @@ from key_levels import (
     historical_low_status, describe_historical_low_ar, describe_key_sweep_ar,
 )
 from risk_engine import (
-    find_opposing_liquidity, compute_fib_targets,
+    compute_h1_levels,
     compute_blended_net_rr, compute_cost_r,
     compute_trade_ev, estimate_win_probability,
 )
@@ -154,6 +154,7 @@ def build_signal(
     zone: dict,
     confirmation: dict | None,
     key_levels: list | None = None,
+    df_1h=None,
 ) -> dict:
     """
     يبني الإشارة النهائية بعد تفعيل الدخول (retracement تحقق). يُرجع dict يحتوي دومًا
@@ -182,30 +183,14 @@ def build_signal(
             "zone_high": _zh,
         }
       
-    fib_targets = None
-    if Config.USE_FIB_TARGETS and zone.get("type", "FVG") in Config.FIB_TARGETS_ZONES:
-        d = zone.get("detail") if isinstance(zone.get("detail"), dict) else {}
-        fib_targets = compute_fib_targets(
-            entry, sl,
-            zone.get("leg_low", d.get("leg_low")),
-            zone.get("leg_high", d.get("leg_high")),
-        )
-
-    if fib_targets:
-        tp2 = fib_targets["tp2"]
-        tp2_source = "fib_extension"
-    else:
-        atr_htf = atr(df_4h_htf, 14)
-        tp2 = find_opposing_liquidity(
-            df_4h_htf, entry, atr_htf, min_price=entry + Config.TP2_MIN_R * risk
-        )
-        tp2_source = "structure"
-        if tp2 is None:
-            tp2 = entry + Config.TP2_FALLBACK_R * risk
-            tp2_source = "r_multiple_fallback"
-      
-    tp1 = fib_targets["tp1"] if fib_targets else entry + Config.TP1_R_MULTIPLE * risk
-    tp1_close_pct = Config.TP1_CLOSE_PCT_FIB if fib_targets else Config.TP1_CLOSE_PCT
+    # الوقف والأهداف من بنية فريم الساعة
+    h1 = compute_h1_levels(df_1h, entry)
+    if not h1:
+        return {"rejected": True, "reason": "no_opposing_liquidity_target", "entry": entry}
+    sl, tp1, tp2 = h1["sl"], h1["tp1"], h1["tp2"]
+    risk = entry - sl
+    tp2_source = "h1_structure"
+    tp1_close_pct = Config.TP1_CLOSE_PCT_FIB
     spread_pct = asset_quality.get("spread_pct", 0.0)
     impact_pct = asset_quality.get("impact_pct", 0.0)
 
@@ -219,9 +204,9 @@ def build_signal(
     trade_levels = {
         "entry": entry,
         "sl": sl,
-        "tp1": fib_targets["tp1"] if fib_targets else entry + Config.TP1_R_MULTIPLE * risk,
+        "tp1": tp1,
         "tp2": tp2,
-        "tp3": fib_targets["tp3"] if fib_targets else None,
+        "tp3": None,
         "tp2_source": tp2_source,
         "risk_pct": round(risk / entry * 100.0, 4) if entry else None,
         "spread_pct": asset_quality.get("spread_pct"),
@@ -307,7 +292,7 @@ def build_signal(
         "sl": sl,
         "tp1": tp1,
         "tp1_close_pct": tp1_close_pct,
-        "tp3": fib_targets["tp3"] if fib_targets else None,
+        "tp3": None,
         "tp2": tp2,
         "net_rr": net_rr,
         "ev": ev,
