@@ -184,7 +184,7 @@ def build_signal(
         }
       
     # الوقف والأهداف من بنية فريم الساعة
-    h1 = compute_h1_levels(df_1h, entry)
+    h1 = compute_h1_levels(df_1h, entry, current_sl=sl)
     if not h1:
         return {"rejected": True, "reason": "no_opposing_liquidity_target", "entry": entry}
     sl, tp1, tp2 = h1["sl"], h1["tp1"], h1["tp2"]
