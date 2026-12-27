@@ -7,7 +7,7 @@ risk_engine.py
 
 from __future__ import annotations
 from config import Config
-from indicators import find_significant_swing_highs
+from indicators import atr, find_significant_swing_highs, find_swing_highs, find_swing_lows
 
 
 def compute_stop_loss(sweep_low: float, atr_val: float, leg_high: float | None = None) -> float:
@@ -23,6 +23,27 @@ def compute_stop_loss(sweep_low: float, atr_val: float, leg_high: float | None =
         return atr_sl
     fib_sl = sweep_low - Config.SL_FIB_EXT * (leg_high - sweep_low)
     return fib_sl if mode == "FIB" else min(atr_sl, fib_sl)
+
+
+def compute_h1_levels(df_1h, entry: float) -> dict | None:
+    """
+    الوقف تحت أقرب قاع مؤكد أسفل الدخول، وTP1 عند أقرب قمة مؤكدة فوقه،
+    وTP2 عند القمة التالية (فريم الساعة). يُرجع None إن لم يوجد قاع أو قمة.
+    """
+    if df_1h is None or len(df_1h) < 30:
+        return None
+    lb = Config.H1_SWING_LOOKBACK
+    lows = [float(df_1h["low"].iloc[i]) for i in find_swing_lows(df_1h, lookback=lb)]
+    highs = [float(df_1h["high"].iloc[i]) for i in find_swing_highs(df_1h, lookback=lb)]
+    lows = [x for x in lows if x < entry]
+    highs = sorted(x for x in highs if x > entry)
+    if not lows or not highs:
+        return None
+    a = float(atr(df_1h, 14).iloc[-1])
+    sl = max(lows) - Config.H1_SL_BUFFER_ATR * a
+    tp1 = highs[0]
+    tp2 = next((x for x in highs if x > tp1), tp1 + (entry - sl))
+    return {"sl": sl, "tp1": tp1, "tp2": tp2}
 
 
 def compute_fib_targets(entry: float, sl: float, leg_low, leg_high) -> dict | None:
