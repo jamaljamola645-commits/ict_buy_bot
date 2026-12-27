@@ -222,6 +222,8 @@ class Config:
     # 11) Profit Target / Net RR
     # ------------------------------------------------------------------
     OPPOSING_LIQUIDITY_LOOKBACK = 80   # عدد الشموع (4H) للبحث عن أقرب مقاومة/سيولة معاكسة
+    H1_SWING_LOOKBACK = 120      # عدد شموع الساعة للبحث عن القاع/القمة
+    H1_SL_BUFFER_ATR = 0.10      # هامش الوقف تحت القاع (مضاعف ATR الساعة)
     TAKER_FEE_PCT = 0.10               # % لكل جهة (رسوم Binance الافتراضية بدون خصومات)
     ESTIMATED_SLIPPAGE_PCT = 0.05      # % تقديري إضافي بخلاف الـspread/impact المحسوبين فعليًا
     MIN_NET_RR = 1.20
