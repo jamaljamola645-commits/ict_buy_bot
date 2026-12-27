@@ -548,7 +548,8 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache
                 continue
 
             setup = create_pending_setup(
-                symbol, sw, disp, zone_dict, detection.get("atr_val", 0.0), now_ts=time.time()
+                symbol, sw, disp, zone_dict, detection.get("atr_val", 0.0), now_ts=time.time(),
+                df_1h=exchange.fetch_ohlcv_df(symbol, "1h", limit=200),
             )
             state.add_pending_setup(setup)
 
