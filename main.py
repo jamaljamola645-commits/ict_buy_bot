@@ -424,6 +424,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 trade_sl = float(_rec.get("new_sl", setup.sl)) 
                 market_price = float(df_15m["close"].iloc[-1])
                 live_entry = min(market_price, signal_limit_entry(setup))   # الإشارة تحمل سعر دخول Limit داخل المنطقة؛ لا مطاردة
+                df_1h = exchange.fetch_ohlcv_df(symbol, "1h", limit=200)
                 signal = build_signal(
                     symbol=symbol,
                     entry=live_entry,
@@ -440,6 +441,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     zone=zone_full,
                     confirmation=result.get("confirmation"),
                     key_levels=_levels,
+                    df_1h=df_1h,
                 )
                 signal["setup_entry_price"] = setup.entry_price
                 signal["market_price"] = market_price
