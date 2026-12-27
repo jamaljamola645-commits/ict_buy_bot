@@ -25,24 +25,33 @@ def compute_stop_loss(sweep_low: float, atr_val: float, leg_high: float | None =
     return fib_sl if mode == "FIB" else min(atr_sl, fib_sl)
 
 
-def compute_h1_levels(df_1h, entry: float) -> dict | None:
+def compute_h1_levels(df_1h, entry: float, current_sl: float | None = None) -> dict | None:
     """
-    الوقف تحت أقرب قاع مؤكد أسفل الدخول، وTP1 عند أقرب قمة مؤكدة فوقه،
-    وTP2 عند القمة التالية (فريم الساعة). يُرجع None إن لم يوجد قاع أو قمة.
+    مستويات فريم الساعة:
+      الوقف: أقرب قاع مؤكد يبعد H1_MIN_SL_PCT على الأقل (تحته بهامش ATR)،
+             وإن لم يوجد فالحد الأدنى نفسه. ولا يكون أضيق من current_sl.
+      TP1  : أقرب قمة مؤكدة >= 1R، وإلا 1R.
+      TP2  : القمة التالية >= 2R، وإلا 2R (ويبقى أعلى من TP1).
+    يُرجع None فقط عند نقص بيانات الساعة.
     """
     if df_1h is None or len(df_1h) < 30:
         return None
     lb = Config.H1_SWING_LOOKBACK
-    lows = [float(df_1h["low"].iloc[i]) for i in find_swing_lows(df_1h, lookback=lb)]
-    highs = [float(df_1h["high"].iloc[i]) for i in find_swing_highs(df_1h, lookback=lb)]
-    lows = [x for x in lows if x < entry]
-    highs = sorted(x for x in highs if x > entry)
-    if not lows or not highs:
-        return None
-    a = float(atr(df_1h, 14).iloc[-1])
-    sl = max(lows) - Config.H1_SL_BUFFER_ATR * a
-    tp1 = highs[0]
-    tp2 = next((x for x in highs if x > tp1), tp1 + (entry - sl))
+    buf = Config.H1_SL_BUFFER_ATR * float(atr(df_1h, 14).iloc[-1])
+    min_dist = entry * Config.H1_MIN_SL_PCT / 100.0
+
+    stops = sorted((float(df_1h["low"].iloc[i]) - buf for i in find_swing_lows(df_1h, lookback=lb)),
+                   reverse=True)
+    sl = next((x for x in stops if entry - x >= min_dist), entry - min_dist)
+    if current_sl is not None:
+        sl = min(sl, current_sl)
+    risk = entry - sl
+
+    highs = sorted(float(df_1h["high"].iloc[i]) for i in find_swing_highs(df_1h, lookback=lb))
+    min_tp1 = entry + Config.H1_TP1_MIN_R * risk
+    min_tp2 = entry + Config.H1_TP2_MIN_R * risk
+    tp1 = next((x for x in highs if x >= min_tp1), min_tp1)
+    tp2 = next((x for x in highs if x >= min_tp2 and x > tp1), max(min_tp2, tp1 + risk))
     return {"sl": sl, "tp1": tp1, "tp2": tp2}
 
 
