@@ -38,7 +38,7 @@ RSI/EMA يُحسبان للتسجيل الثانوي فقط ولا يدخلان 
 from __future__ import annotations
 from config import Config
 from state_store import PendingSetup
-from risk_engine import compute_stop_loss
+from risk_engine import compute_stop_loss, compute_h1_levels
 
 
 def _cfg(name: str, default):
@@ -46,7 +46,7 @@ def _cfg(name: str, default):
     return getattr(Config, name, default)
 
 
-def create_pending_setup(symbol: str, sweep: dict, displacement: dict, zone: dict, atr_val: float, now_ts: float) -> PendingSetup:
+def create_pending_setup(symbol: str, sweep: dict, displacement: dict, zone: dict, atr_val: float, now_ts: float, df_1h=None) -> PendingSetup:
     """
     zone: القاموس الموحَّد الناتج عن entry_zones.find_entry_zone() --
     {"type": "FVG"|"OB"|"BREAKER"|"OTE", "zone_low":..., "zone_high":..., "fresh": True, ...}
@@ -62,6 +62,11 @@ def create_pending_setup(symbol: str, sweep: dict, displacement: dict, zone: dic
         d = zone.get("detail") or {}
         if d.get("ote_mid") is not None:
             entry_price = float(d["ote_mid"])        # 0.705 صريحة
+
+    # وقف الساعة من لحظة إنشاء الـsetup (وقف 15 دقيقة احتياط عند نقص البيانات)
+    h1 = compute_h1_levels(df_1h, entry_price)
+    if h1:
+        sl = h1["sl"]
 
     return PendingSetup(
         symbol=symbol,
