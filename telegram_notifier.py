@@ -143,8 +143,11 @@ class TelegramNotifier:
         # صفقات OTE: TP1 = قمة الموجة، وهناك TP3. غير ذلك يبقى الشكل القديم.
         fib = s.get("tp2_source") == "fib_extension"
         tp1_lbl = "قمة الموجة، حد أدنى 1R" if fib else "1R"
+        if s.get("tp2_source") == "h1_structure":
+            tp1_lbl = "أقرب قمة 1H"
         tp2_lbl = {
             "fib_extension": "امتداد -0.27، حد أدنى 2R",
+            "h1_structure": "القمة التالية 1H",
             "structure": "أقرب سيولة معاكسة 4H",
             "r_multiple_fallback": "بديل بمضاعف R (لا توجد سيولة بنيوية)",
         }.get(s.get("tp2_source"), "غير محدد")
