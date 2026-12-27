@@ -2,6 +2,7 @@
 import os, time, logging, threading
 from concurrent.futures import ThreadPoolExecutor
 import binance_exec as bx
+from config import Config
 
 log = logging.getLogger("auto_trade")
 
@@ -39,6 +40,15 @@ def _open_symbols():
     return {o["symbol"] for o in bx.open_orders() if o.get("orderListId", -1) != -1}
 
 
+def _trade_size(t: dict) -> float:
+    """حجم أصغر للوقف الأوسع من SIZE_REF_SL_PCT؛ لا يزيد أبداً عن TRADE_USDT."""
+    base = float(os.getenv("TRADE_USDT", "50"))
+    sl_pct = (float(t["entry"]) - float(t["sl"])) / float(t["entry"]) * 100.0
+    if sl_pct <= 0:
+        return base
+    return base * min(1.0, Config.SIZE_REF_SL_PCT / sl_pct)
+
+
 def _execute(t: dict):
     try:
         symbol = str(t["symbol"]).replace("/", "").upper()
@@ -50,7 +60,7 @@ def _execute(t: dict):
             _say(f"⏭️ [{bx.ENV}] تخطي {symbol}: بلغنا الحد الأقصى للصفقات المتزامنة")
             return
         r = bx.place_signal_trade(symbol, t["entry"], t["sl"], t.get("tp1"), t.get("tp2"),
-                                  float(os.getenv("TRADE_USDT", "50")))
+                                  _trade_size(t))
         _say(f"🤖 [{bx.ENV}] أمر شراء Limit {r['symbol']}\n"
              f"دخول: {r['entry']} | كمية: {r['qty']}\n"
              f"وقف: {r['stop']} | أهداف: {', '.join(r['targets'])}\n"
