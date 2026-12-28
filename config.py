@@ -341,6 +341,7 @@ class Config:
     SL_BREACH_REQUIRE_VOLUME_RECLAIM = True # بعد الاختراق: استعادة بحجم فقط
     # === المرحلة 3: الانعكاس بعد هبوط حاد (HIGH RISK) -- فرضيات مبدئية تحتاج معايرة ===
     REVERSAL_ENABLED = True
+    REVERSAL_ALLOW_BAD_MACRO = False       # True = إشارات انعكاس حتى لو اتجاه/تقلب BTC غير مقبول (الصدمة تبقى حاجزة)
     REVERSAL_DROP_LOOKBACK = 32            # نافذة الهبوط: 32 شمعة 15M = 8 ساعات
     REVERSAL_MIN_DROP_ATR = 6.0            # من أعلى قمة بالنافذة حتى قاع الذيل
     REVERSAL_MIN_PRIOR_DROP_ATR = 3.0      # الهبوط يجب أن يسبق شمعة الرفض
