@@ -54,7 +54,7 @@ class Config:
     SHOCK_RANGE_LOOKBACK = 48        # آخر 48 شمعة 1H لحساب median range
     SHOCK_VOL_LOOKBACK = 48
     SHOCK_VOL_ZSCORE_MIN = 2.0
-    SHOCK_DOWN_DISPLACEMENT_ATR_MULT = 0.6   # شمعة هابطة كبيرة (نفس معيار الـdisplacement لكن هبوطي)
+    SHOCK_DOWN_DISPLACEMENT_ATR_MULT = 1.0   # شمعة هابطة كبيرة (نفس معيار الـdisplacement لكن هبوطي)
     SHOCK_BREADTH_DROP_PP = 10.0     # هبوط breadth بأكثر من 10 نقطة مئوية خلال نافذة قصيرة = تدهور
     SHOCK_BREADTH_LOOKBACK_MINUTES = 60   # يُقاس الهبوط من أعلى Breadth خلال هذه النافذة
 
