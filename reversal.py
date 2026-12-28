@@ -56,7 +56,8 @@ def detect_reversal_candle(df_15m) -> dict | None:
     n = len(df_15m)
     i = n - 1
     a = atr(df_15m, 14)
-    atr_i = float(a.iloc[i]) if a.iloc[i] == a.iloc[i] else 0.0
+    # ATR ما قبل شمعة الرفض: كي لا تضخّم الشمعة العنيفة المقياس الذي تُقاس به
+    atr_i = float(a.iloc[i - 1]) if a.iloc[i - 1] == a.iloc[i - 1] else 0.0
     if atr_i <= 0:
         return None
 
@@ -160,9 +161,13 @@ def check_reversal_gates(regime: dict, asset_quality: dict, net_rr, risk_pct) ->
         "risk_pct_acceptable": (risk_pct is not None) and (risk_pct <= _cfg("REVERSAL_MAX_RISK_PCT", 5.0)),
     }
     # نفس منطق check_hard_gates: بوابتا البيئة العامة تُسقطان الإشارة إلا إن سُمح بـHIGH RISK macro
-    macro_keys = {"no_btc_shock", "market_regime_acceptable"}
-    allow_macro = getattr(Config, "ALLOW_HIGH_RISK_MACRO_SIGNALS", False)
-    required = {k: v for k, v in gates.items() if not (allow_macro and k in macro_keys)}
+    if _cfg("ALLOW_HIGH_RISK_MACRO_SIGNALS", False):
+        skipped = {"no_btc_shock", "market_regime_acceptable"}
+    elif _cfg("REVERSAL_ALLOW_BAD_MACRO", False):
+        skipped = {"market_regime_acceptable"}          # الصدمة تبقى حاجزة
+    else:
+        skipped = set()
+    required = {k: v for k, v in gates.items() if k not in skipped}
     return {"passed": all(required.values()), "gates": gates, "failed": [k for k, v in required.items() if not v]}
 
 
