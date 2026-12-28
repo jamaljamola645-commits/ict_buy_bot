@@ -607,13 +607,15 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
         return
     for symbol in universe:
         df_15m = df_15m_cache.get(symbol)
-        if df_15m is None or state.is_in_cooldown(symbol) or state.get_pending_setup(symbol):
+        if state.is_in_cooldown(symbol):
             continue
         try:
+            if df_15m is None:   # يحدث عندما لا يعمل مسح SMC هذه الدورة
+                df_15m = exchange.fetch_ohlcv_df(symbol, "15m", limit=Config.SWEEP_SWING_LOOKBACK + 60)
+                df_15m_cache[symbol] = df_15m
             det = detect_reversal_candle(df_15m)
             if not det or state.was_reversal_seen(symbol, det["candle_ts"]):
                 continue
-            state.mark_reversal_seen(symbol, det["candle_ts"])   # قبل أي طلب شبكة: شمعة واحدة = محاولة واحدة
 
             df_4h = get_cached_4h(exchange, symbol, cache)
             htf = check_htf_bias(df_4h)
@@ -637,6 +639,7 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
             signal = build_reversal_signal(symbol, det, regime, breadth, aq, htf, levels)
             log_signal_event(symbol, signal)
             if signal.get("rejected"):
+                state.mark_reversal_seen(symbol, det["candle_ts"])
                 log.info(
                     f"{symbol}: انعكاس مرفوض -> {signal.get('reason')} "
                     f"{(signal.get('hard_gates') or {}).get('failed')}"
@@ -646,8 +649,13 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
             rv = signal["reversal"]
             log.info(f"{symbol}: 🔄 إشارة انعكاس HIGH RISK -- drop={rv['drop_atr']} ATR vol={rv['volume_ratio']}x")
             msg_id = notifier.send_signal(signal)
-            state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
-            if msg_id is not None:
+            if msg_id is not None:   # فشل الإرسال لا يستهلك الشمعة ولا يبدأ التهدئة
+                state.mark_reversal_seen(symbol, det["candle_ts"])
+                state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
+                if state.get_pending_setup(symbol):
+                    state.remove_pending_setup(symbol)   # يمنع إشارة شراء ثانية على نفس العملة
+                    notifier.send_text(notifier.signal_chat_id,
+                                       f"ℹ️ {symbol}: أُلغي الـSetup المعلّق، حلّت محله إشارة الانعكاس.")
                 saved = add_trade({
                     "symbol": symbol,
                     "entry": signal["entry"], "sl": signal["sl"],
@@ -791,6 +799,8 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
       
     if macro_blocked and not Config.ALLOW_HIGH_RISK_MACRO_SIGNALS:
         log.info("بيئة السوق غير مقبولة (BTC/Breadth) -> لا setups جديدة هذه الدورة.")
+        if getattr(Config, "REVERSAL_ALLOW_BAD_MACRO", False):
+            scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime, breadth, cache)
     else:
         if macro_blocked:
             log.info("بيئة السوق معاكسة -- يستمر المسح وستُصنَّف الإشارات HIGH RISK.")
