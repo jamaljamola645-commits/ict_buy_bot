@@ -35,7 +35,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from collections import deque
 from dataclasses import dataclass, field
 from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since, log_buy_event
-from trade_tracker import add_trade as _tracker_add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades
+from trade_tracker import add_trade as _tracker_add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades, open_trades
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
 # ================================================================
@@ -186,6 +186,35 @@ REJECTION_REASONS_AR = {
     "breadth_medium_requires_min_score": "اتساع السوق متوسط (40-55%) والتقييم أقل من الحد المطلوب",
     "breadth_weak_requires_min_score": "اتساع السوق ضعيف (أقل من 40%) والتقييم أقل من الحد المطلوب",
 }
+def format_watch_list(state) -> str:
+    """نص أمر /watch: العملات التي ينتظر البوت دخولها."""
+    items = sorted(list(state.data["pending_setups"].items()))   # نسخة: الأمر يأتي من خيط آخر
+    if not items:
+        return "👀 لا توجد عملات قيد المراقبة حالياً."
+    lines = [f"👀 قيد المراقبة: {len(items)}"]
+    for symbol, d in items:
+        kind = "مراقبة ثانوية" if d.get("status") == "SECONDARY_WATCH" else "بانتظار الدخول"
+        lines.append(f"\n• {symbol} ({d.get('zone_type', 'FVG')}) - {kind}\n"
+                     f"  المنطقة: {d['fvg_low']:.6g} - {d['fvg_high']:.6g} | الوقف: {d['sl']:.6g}")
+    return "\n".join(lines)
+
+
+def format_open_trades() -> str:
+    """نص أمر /open: الإشارات المفتوحة في متابعة البوت."""
+    trades = open_trades()
+    if not trades:
+        return "📂 لا توجد صفقات مفتوحة في المتابعة."
+    lines = [f"📂 الصفقات المفتوحة: {len(trades)}"]
+    for t in trades:
+        state_ar = "منفذة" if t.get("filled", True) else "بانتظار وصول السعر للدخول"
+        if t.get("tp1_hit"):
+            state_ar += " | تحقق TP1 ✅"
+        lines.append(f"\n• {t['symbol']} - {state_ar}\n"
+                     f"  دخول: {t['entry']:.6g} | وقف: {t['sl']:.6g}\n"
+                     f"  TP1: {t['tp1']:.6g} | TP2: {t['tp2']:.6g}")
+    return "\n".join(lines)
+
+
 SECONDARY_WATCH_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر لمنطقة الدخول خلال النافذة الأساسية -- تم تمديد المراقبة",
     "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد خلال النافذة الأساسية -- تم تمديد المراقبة",
@@ -842,9 +871,11 @@ def main():
     _auto_trade_setup(notifier)
     
     notifier.start_polling()
-    log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch)")
+    log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch, /open)")
     
     state = StateStore(Config.STATE_FILE)
+    notifier.watch_fn = lambda: format_watch_list(state)
+    notifier.open_fn = format_open_trades
     cache = RuntimeCache()
     ensure_schema()
     ensure_trades_schema()
