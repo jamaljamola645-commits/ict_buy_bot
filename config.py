@@ -402,6 +402,8 @@ class BuyConfig:
     GRADE_A_MIN = 80
     GRADE_B_MIN = 70                    # الحد الأدنى للإرسال (قابل للضبط)
     MIN_SCORE = GRADE_B_MIN
+    # وضع الاختبار: إرسال كل الإعدادات مهما كان تقييمها (ما دون الحد يوسم C). false = السلوك السابق.
+    SEND_ALL_SCORES = os.getenv("BUY_SEND_ALL_SCORES", "true").strip().lower() in ("1", "true", "yes", "on")
     SCORE_WEIGHTS = {
         # كل مجموع = 100. المفاتيح: regime, structure, momentum, volume, rel_strength, zone, liquidity
         "CAPITULATION_REVERSAL": {"regime": 10, "structure": 25, "momentum": 15, "volume": 20, "rel_strength": 5,  "zone": 15, "liquidity": 10},
