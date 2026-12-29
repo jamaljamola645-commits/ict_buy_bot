@@ -68,6 +68,8 @@ class Config:
     # True = فشل هيكل 4H الخاص بالعملة (htf_bullish_structure) لا يلغي الإشارة، بل تُوسَم HIGH RISK
     # (htf_counter_trend). False = يعود السلوك القديم (بوابة إلزامية).
     ALLOW_COUNTER_HTF_SIGNALS = True
+    # للاختبار: فشل asset_liquid_enough لا يلغي الإشارة بل تُوسَم HIGH RISK (القائمة السوداء تبقى حاجزة)
+    ALLOW_ILLIQUID_SIGNALS = True
     ALLOW_RECOVERY_MODE = True          # وضع التعافي: يرفع حجب اتجاه BTC البطيء بعد تصحيح حاد إذا استقر السوق
     RECOVERY_MIN_BREADTH_PCT = 55.0     # حد أدنى لاتساع السوق في وضع التعافي
     RECOVERY_BREADTH_REBOUND_PP = 10.0  # ارتداد الـBreadth (نقطة مئوية) عن أدنى قيمة خلال النافذة -- فرضية من سجل 48 ساعة
@@ -288,7 +290,7 @@ class Config:
     }
     ZONE_TYPE_BASE_QUALITY = {"FVG": 0.70, "OB": 0.65, "BREAKER": 0.60, "OTE": 0.50}   # initial hypothesis
     ZONE_SIZE_BONUS_MAX = 0.30   # مكافأة الحجم القصوى فوق القاعدة (لغير OTE)
-    SCORE_INVALID_MAX = 55
+    SCORE_INVALID_MAX = 50      # تُقبل إشارات SMC بتقييم 50 فأكثر (للاختبار)
     SCORE_WEAK_MAX = 70
     SCORE_MODERATE_MAX = 80
     SCORE_STRONG_MAX = 90
