@@ -96,6 +96,13 @@ def compute_macro_warnings(regime: dict, breadth: dict) -> list[str]:
         warnings.append("breadth_weak")
     return warnings
   
+def illiquid_allowed(asset_quality: dict) -> bool:
+    """True = ضعف السيولة يُسمح به كإشارة HIGH RISK. دفتر أوامر فارغ أو عملة محظورة يبقيان رفضاً."""
+    checks = asset_quality.get("checks") or {}
+    return (getattr(Config, "ALLOW_ILLIQUID_SIGNALS", False)
+            and bool(checks) and bool(checks.get("not_blacklisted", True)))
+
+
 def check_hard_gates(
     regime: dict,
     htf_bias: dict,
@@ -131,6 +138,7 @@ def check_hard_gates(
         k: v for k, v in gates.items()
         if not (allow_macro and k in macro_keys)
         and not (allow_counter_htf and k == "htf_bullish_structure")
+        and not (k == "asset_liquid_enough" and illiquid_allowed(asset_quality))
     }
     return {
         "passed": all(required.values()),
@@ -218,6 +226,8 @@ def build_signal(
     macro_warnings = compute_macro_warnings(regime, breadth)
     if getattr(Config, "ALLOW_COUNTER_HTF_SIGNALS", False) and not hard["gates"].get("htf_bullish_structure"):
         macro_warnings.append("htf_counter_trend")
+    if not hard["gates"].get("asset_liquid_enough"):
+        macro_warnings.append("low_liquidity")
 
     kl_ctx = (
         zone_level_context(
