@@ -24,7 +24,7 @@ import numpy as np
 from config import Config
 from indicators import atr
 from risk_engine import compute_blended_net_rr
-from signal_engine import compute_macro_warnings
+from signal_engine import compute_macro_warnings, illiquid_allowed
 
 try:                                    # المرحلة 1
     from key_levels import zone_level_context, describe_context_ar
@@ -167,6 +167,8 @@ def check_reversal_gates(regime: dict, asset_quality: dict, net_rr, risk_pct) ->
         skipped = {"market_regime_acceptable"}          # الصدمة تبقى حاجزة
     else:
         skipped = set()
+    if illiquid_allowed(asset_quality):
+        skipped = skipped | {"asset_liquid_enough"}
     required = {k: v for k, v in gates.items() if k not in skipped}
     return {"passed": all(required.values()), "gates": gates, "failed": [k for k, v in required.items() if not v]}
 
@@ -244,7 +246,8 @@ def build_reversal_signal(
         "reversal": reversal_info,
         "rvol": reversal_info["volume_ratio"],
         "htf_trend_ok": bool(htf_bias.get("trend_ok")),
-        "macro_warnings": compute_macro_warnings(regime, breadth),
+        "macro_warnings": compute_macro_warnings(regime, breadth)
+                          + ([] if (asset_quality or {}).get("passed") else ["low_liquidity"]),
         "btc_regime_status": (
             "SHOCK" if regime.get("shock")
             else ("RECOVERY" if regime.get("recovery_mode")
