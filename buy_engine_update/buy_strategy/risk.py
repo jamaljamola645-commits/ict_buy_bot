@@ -58,7 +58,7 @@ def pick_targets(entry: float, risk: float, candidates: list, cfg):
     return tp1[0], tp1[1], tp2[0], tp2[1], ""
 
 
-def build_trade_plan(setup, atr_1h: float, atr_15m: float, cfg, rs: RiskState):
+def build_trade_plan(setup, atr_1h: float, atr_15m: float, cfg, rs: RiskState, df1h=None):
     """
     يُرجع (plan, None) أو (None, reason). plan قاموس: stop, tp1, tp2, rr_tp1, rr_tp2, stop_pct,
     risk_usdt (فعلي بعد التقييد)، qty، notional.
@@ -69,6 +69,13 @@ def build_trade_plan(setup, atr_1h: float, atr_15m: float, cfg, rs: RiskState):
     stop = inv - cfg.SL_BUFFER_ATR1H * atr_1h
     if stop <= 0 or stop >= entry:
         return None, "invalid_stop"
+    # وقف الساعة: أقرب قاع مؤكد يبعد H1_MIN_SL_PCT على الأقل، ولا يكون أضيق من وقف الاستراتيجية
+    h1 = None
+    if df1h is not None:
+        from risk_engine import compute_h1_levels   # نفس قاعدة محرك SMC (الجذر)
+        h1 = compute_h1_levels(df1h, entry, current_sl=stop)
+        if h1:
+            stop = h1["sl"]
     risk = entry - stop
     stop_pct = risk / entry * 100.0
     if stop_pct < cfg.MIN_STOP_PCT:
@@ -78,9 +85,12 @@ def build_trade_plan(setup, atr_1h: float, atr_15m: float, cfg, rs: RiskState):
     if stop_pct > cfg.MAX_STOP_PCT:
         return None, f"stop_too_wide_pct:{stop_pct:.2f}"
 
-    tp1, l1, tp2, l2, why = pick_targets(entry, risk, setup.targets, cfg)
-    if why:
-        return None, why
+    if h1:
+        tp1, l1, tp2, l2 = h1["tp1"], "هدف 1H (1R+)", h1["tp2"], "هدف 1H (2R+)"
+    else:
+        tp1, l1, tp2, l2, why = pick_targets(entry, risk, setup.targets, cfg)
+        if why:
+            return None, why
 
     # ---- حجم المركز: الخسارة عند الوقف تشمل الرسوم والانزلاق على الجهتين ----
     cost_per_unit = (cfg.FEE_PCT + cfg.SLIPPAGE_PCT) / 100.0 * (entry + stop)
