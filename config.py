@@ -238,8 +238,8 @@ class Config:
     # False = اتساع السوق الضعيف/المتوسط لا يرفض الإشارة: تُقبل بوسم HIGH RISK (breadth_weak) ويبقى تقييمها
     # معتمدًا على الشروط الأساسية (SCORE_INVALID_MAX وEV وبقية البوابات). True = تُفعَّل حدود النتيجة أدناه.
     ENFORCE_BREADTH_SCORE_GATE = False
-    BREADTH_MEDIUM_MIN_SCORE = 70   # عند Breadth متوسط يكفي Score >= 70 بدل 80
-    BREADTH_WEAK_MIN_SCORE = 75     # عند Breadth ضعيف (< BREADTH_WEAK_MIN) يُشترط Score >= 75
+    BREADTH_MEDIUM_MIN_SCORE = 50   # عند Breadth متوسط يكفي Score >= 70 بدل 80
+    BREADTH_WEAK_MIN_SCORE = 50     # عند Breadth ضعيف (< BREADTH_WEAK_MIN) يُشترط Score >= 75
     # === منطق الأهداف/الوقف الموحّد لكل مناطق الدخول ===
     USE_FIB_TARGETS = True                                  # False = الرجوع للمنطق القديم (1R + سيولة 4H، بلا TP3)
     FIB_TARGETS_ZONES = {"FVG", "OB", "BREAKER", "OTE"}     # اجعلها {"OTE"} لحصرها في OTE فقط
@@ -302,7 +302,7 @@ class Config:
     SECONDARY_WATCH_ENABLED = True
     SECONDARY_WATCH_EXPIRY_CANDLES = 48   # initial hypothesis -- نافذة إضافية (~12 ساعة على 15m) بعد انتهاء SETUP_EXPIRY_CANDLES قبل الحذف النهائي
     # عملات مستقرة/مربوطة بعملات ورقية: تُستبعد من universe (تُشوّه الـBreadth ولا معنى لتحليل Sweep عليها)
-    EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "TUSD", "USDP", "DAI", "USDE", "USD1", "RLUSD", "EUR", "AEUR"}
+    EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "TUSD", "USDP", "DAI", "USDE", "USD1", "RLUSD", "EUR", "AEUR", "WBTC"}
     VOL_LOW_IS_HARD_GATE = False   # False: التقلب المنخفض لا يمنع البحث (يُعاقَب في الـScore فقط)
     CONFIRM_REQUIRE_BULLISH_CANDLE = True   # شمعة التأكيد يجب أن تكون خضراء (close > open)
     MAX_CHASE_ATR = 0.30                    # أقصى ابتعاد لإغلاق التأكيد فوق الحد العلوي للمنطقة (بوحدة ATR)
