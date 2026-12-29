@@ -41,5 +41,7 @@ def grade_for(score: float, cfg) -> str | None:
     """A / B، وNone تعني أقل من الحد الأدنى للإرسال (لا تُرسل الإشارات الضعيفة)."""
     floor = max(cfg.GRADE_B_MIN, cfg.MIN_SCORE)
     if score < floor:
-        return None                     # تحت الحد الأدنى للإرسال (حتى لو تجاوز عتبة A المضبوطة أقل منه)
+        if getattr(cfg, "SEND_ALL_SCORES", False):
+            return "C"                  # وضع الاختبار: يُرسل ويوسم ضعيفاً
+        return None                     # تحت الحد الأدنى للإرسال
     return "A" if score >= max(cfg.GRADE_A_MIN, floor) else "B"
