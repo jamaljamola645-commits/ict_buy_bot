@@ -38,6 +38,8 @@ class TelegramNotifier:
         self._last_pending: int = 0
         self._last_cooldown: int = 0
         self.buy_stats_fn = None   # تضبطه main.py عند تفعيل محرك Spot Buy (أمر /buystats)
+        self.watch_fn = None       # تضبطه main.py (أمر /watch)
+        self.open_fn = None        # تضبطه main.py (أمر /open)
         self._offset: int = 0
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -401,10 +403,29 @@ class TelegramNotifier:
             else:
                 self.send_text(str(chat_id), "⚠️ محرك Spot Buy غير مفعّل.")
         elif text.startswith("/watch"):
-            self.send_text(
-                str(chat_id),
-                f"📊 عدد الصفقات قيد المراقبة: {self._last_pending} | عدد العملات في كول داون: {self._last_cooldown}"
-            )
+            self._send_list(chat_id, self.watch_fn)
+        elif text.startswith("/open"):
+            self._send_list(chat_id, self.open_fn)
+
+    def _send_list(self, chat_id: int, fn) -> None:
+        """يرسل قائمة للمحادثات المُعرّفة فقط، مقسّمة حسب حد Telegram."""
+        if str(chat_id) not in (str(self.signal_chat_id), str(self.state_chat_id)):
+            self.send_text(str(chat_id), f"⛔ هذه المحادثة غير مصرح لها (chat id: {chat_id})")
+            return
+        if not fn:
+            self.send_text(str(chat_id), "⏳ البوت ما زال يبدأ، حاول بعد قليل.")
+            return
+        try:
+            chunk = ""
+            for line in fn().split("\n"):
+                if len(chunk) + len(line) > 3900:
+                    self.send_text(str(chat_id), chunk)
+                    chunk = ""
+                chunk += line + "\n"
+            self.send_text(str(chat_id), chunk)
+        except Exception as e:
+            log.error(f"فشل تنفيذ أمر القائمة: {e}")
+            self.send_text(str(chat_id), "⚠️ تعذر جلب القائمة، حاول لاحقاً.")
 
     @staticmethod
     def _format_regime_text(regime: dict) -> str:
