@@ -324,7 +324,7 @@ class BuyEngine:
 
         scored = []
         for sid, res in candidates:
-            plan, why = build_trade_plan(res, res.atr_1h, res.atr_15m, cfg, rs)
+            plan, why = build_trade_plan(res, res.atr_1h, res.atr_15m, cfg, rs, df1h=df1h)
             if plan is None:
                 rejections[f"risk:{why.split(':')[0]}"] += 1
                 self._log_event(signal_id=sid, symbol=symbol, strategy_name=res.strategy, setup_type=res.strategy,
