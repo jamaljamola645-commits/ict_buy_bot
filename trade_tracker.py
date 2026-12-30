@@ -389,7 +389,7 @@ def _process_candles(t: dict, candles) -> None:
         # الوقف الساري في بداية الشمعة: بعد TP1 ينتقل للدخول (BE) إن كان مفعّلًا.
         # شمعة تلمس الوقف والهدف معًا: يُعتمد الوقف أولًا (الأحوط).
         be_active = be_mode and flags["tp1_hit"]
-        stop = entry if be_active else sl
+        stop = entry * (1 + getattr(Config, "BREAKEVEN_OFFSET_PCT", 0.25) / 100) if be_active else sl
         fields: dict = {}
         alerts: list = []
         new_flags = dict(flags)
