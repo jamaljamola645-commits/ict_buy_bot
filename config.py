@@ -354,6 +354,8 @@ class Config:
     REVERSAL_VOLUME_LOOKBACK = 96
     REVERSAL_MIN_VOLUME_RATIO = 2.0
     REVERSAL_SL_BUFFER_ATR = 0.30
+    REVERSAL_WATCH_MAX_CANDLES = 96        # أقصى مدة انتظار التأكيد: 96 شمعة 15M = 24 ساعة
+    REVERSAL_MAX_OPEN = 2                  # أقصى صفقات انعكاس مفتوحة (0 = بلا حد)
     REVERSAL_MAX_RISK_PCT = 5.0            # أقصى مخاطرة (نسبة الدخول-الوقف من الدخول)
     REVERSAL_TP1_RETR = 0.382
     REVERSAL_TP2_RETR = 0.50
