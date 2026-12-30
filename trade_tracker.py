@@ -97,6 +97,21 @@ UPDATE active_trades SET result = 'SUCCESS' WHERE result = 'OPEN' AND tp1_hit;
 UPDATE active_trades SET result = 'LOSS' WHERE result = 'OPEN' AND status = 'CLOSED' AND closed_reason = 'SL';
 UPDATE active_trades SET result = 'NOT_ENTERED'
     WHERE result = 'OPEN' AND closed_reason IN ('MISSED', 'UNFILLED_EXPIRED');
+
+-- نسبة الإصابة لكل استراتيجية (تُحسب من نتائج الصفقات المحفوظة، فتبقى محدَّثة دائماً)
+CREATE OR REPLACE VIEW strategy_stats AS
+SELECT strategy,
+       COUNT(*) FILTER (WHERE result IN ('SUCCESS', 'LOSS')) AS closed,
+       COUNT(*) FILTER (WHERE result = 'SUCCESS') AS wins,
+       COUNT(*) FILTER (WHERE result = 'LOSS') AS losses,
+       ROUND(100.0 * COUNT(*) FILTER (WHERE result = 'SUCCESS')
+             / NULLIF(COUNT(*) FILTER (WHERE result IN ('SUCCESS', 'LOSS')), 0), 1) AS win_rate
+FROM (SELECT result,
+             CASE WHEN source = 'BUY_ENGINE' THEN 'Spot: ' || COALESCE(strategy_name, '?')
+                  WHEN setup_type = 'REVERSAL_CONFIRM' THEN 'REVERSAL (بتأكيد)'
+                  ELSE source END AS strategy
+      FROM active_trades) t
+GROUP BY strategy;
 """
 
 _schema_ready = False
@@ -165,6 +180,17 @@ def add_trade(t: dict) -> bool:
         _open_stale = True      # صفقة جديدة: تُقرأ (بمعرّفها) من Neon عند الدورة القادمة
         _buy_cache.clear()
     return True
+
+
+def fetch_strategy_stats() -> list:
+    ensure_trades_schema()
+    if not _DATABASE_URL:
+        return []
+
+    def _sel(cur):
+        cur.execute("SELECT * FROM strategy_stats ORDER BY strategy")
+        return [dict(r) for r in cur.fetchall()]
+    return _db(_sel, "trades.stats")
 
 
 def open_trades() -> list:
