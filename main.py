@@ -687,6 +687,8 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
                                        f"ℹ️ {symbol}: أُلغي الـSetup المعلّق، حلّت محله إشارة الانعكاس.")
                 saved = add_trade({
                     "symbol": symbol,
+                    "source": "REVERSAL",
+                    "setup_type": "REVERSAL",
                     "entry": signal["entry"], "sl": signal["sl"],
                     "tp1": signal["tp1"], "tp2": signal["tp2"], "tp3": signal.get("tp3"),
                     "message_id": msg_id,
