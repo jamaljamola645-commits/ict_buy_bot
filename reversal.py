@@ -9,7 +9,9 @@ reversal.py
     3) حجم أعلى بوضوح من المعتاد
     4) تقع في قاع محلي بعد هبوط حاد (مقيس بالـATR لا بنسبة ثابتة)، والعملة كانت هابطة
        فعلًا قبل شمعة الرفض (لا يكفي ذيل ضخم في شمعة واحدة)
-الدخول عند إغلاق شمعة الرفض نفسها، والإشارة تُوسَم دائمًا HIGH RISK (انعكاس بلا تأكيد إضافي).
+شمعة الرفض لا تُشترى: تدخل العملة المراقبة، والدخول عند إغلاق شمعة خضراء فوق أعلى شمعة الرفض.
+إن صُنع قاع أدنى لا تُلغى المراقبة، ويصبح مستوى التأكيد أعلى الشمعة التي صنعت القاع الجديد.
+الإشارة تُوسَم دائمًا HIGH RISK.
 
 كل القيم تُقرأ من Config عبر getattr بقيم افتراضية (فرضيات مبدئية تحتاج معايرة).
 بوابة اتجاه 4H لا تُطبَّق هنا (الانعكاس عكس الاتجاه بطبيعته) وتُعرض كمعلومة فقط؛
@@ -20,6 +22,7 @@ from __future__ import annotations
 import logging
 
 import numpy as np
+import pandas as pd
 
 from config import Config
 from indicators import atr
@@ -125,6 +128,32 @@ def detect_reversal_candle(df_15m) -> dict | None:
         "drop_pct": drop / win_high * 100.0 if win_high > 0 else None,
         "volume_ratio": vol_ratio,
     }
+
+
+# ----------------------------------------------------------------------
+# 1ب) المراقبة حتى تأكيد الارتداد
+# ----------------------------------------------------------------------
+def new_watch(det: dict) -> dict:
+    return {"det": det, "low": det["low"], "level": det["high"], "last_ts": det["candle_ts"]}
+
+
+def update_watch(w: dict, df_15m) -> tuple[str, dict | None]:
+    """
+    يعالج الشموع المغلقة الأحدث من آخر شمعة عولجت (يُحدّث w في مكانه).
+    يُرجع ("expired"|"watching"|"confirmed", det للدخول). التأكيد يُقبل من آخر شمعة فقط (لا دخول متأخر).
+    """
+    max_age = pd.Timedelta(minutes=15 * _cfg("REVERSAL_WATCH_MAX_CANDLES", 96))
+    if df_15m.index[-1] - pd.Timestamp(w["det"]["candle_ts"]) > max_age:
+        return "expired", None
+    confirmed = None
+    for ts, r in df_15m[df_15m.index > pd.Timestamp(w["last_ts"])].iterrows():
+        confirmed = None
+        if float(r["low"]) < w["low"]:                       # قاع جديد: مستوى تأكيد جديد
+            w["low"], w["level"] = float(r["low"]), float(r["high"])
+        elif float(r["close"]) > w["level"] and float(r["close"]) > float(r["open"]):
+            confirmed = dict(w["det"], close=float(r["close"]), low=w["low"], candle_ts=str(ts))
+        w["last_ts"] = str(ts)
+    return ("confirmed", confirmed) if confirmed else ("watching", None)
 
 
 # ----------------------------------------------------------------------
@@ -260,5 +289,5 @@ def build_reversal_signal(
         "key_level_note": describe_context_ar(kl_ctx) if (describe_context_ar and kl_ctx) else "",
         "historical_low": hist_low,
         "historical_low_note": describe_historical_low_ar(hist_low) if (describe_historical_low_ar and hist_low) else "",
-        "confirmation_method": "reversal_rejection_wick",
+        "confirmation_method": "close_above_rejection_high",
     }
