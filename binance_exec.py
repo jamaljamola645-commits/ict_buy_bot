@@ -135,3 +135,69 @@ def open_orders(symbol=None):
 def cancel_list(symbol, order_list_id):
     return _call("DELETE", "/api/v3/orderList",
                  {"symbol": symbol, "orderListId": order_list_id})
+
+
+def _oco_sell(symbol, qty, tp, stop_p, tick):
+    stop_limit = _floor(stop_p * Decimal("0.998"), tick)
+    return _call("POST", "/api/v3/orderList/oco", {
+        "symbol": symbol, "side": "SELL", "quantity": _fmt(qty),
+        "aboveType": "LIMIT_MAKER", "abovePrice": _fmt(tp),
+        "belowType": "STOP_LOSS_LIMIT", "belowPrice": _fmt(stop_limit),
+        "belowStopPrice": _fmt(stop_p), "belowTimeInForce": "GTC",
+    })
+
+
+def move_stops_to_breakeven(offset_pct):
+    """
+    إن تنفّذ أمر TP1 لصفقة، يُستبدل أمرا النصف الثاني بـOCO جديد وقفه = سعر الشراء + offset_pct.
+    لا يحتاج ذاكرة (يصمد لإعادة التشغيل). يُرجع رسائل للإبلاغ.
+    """
+    groups = {}
+    for o in open_orders():
+        if o.get("orderListId", -1) != -1:
+            groups.setdefault((o["symbol"], o["orderListId"]), []).append(o)
+
+    msgs = []
+    for (symbol, lid), legs in groups.items():
+        tp = next((o for o in legs if o["side"] == "SELL" and o["type"] == "LIMIT_MAKER"), None)
+        sl = next((o for o in legs if o["side"] == "SELL" and o["type"] == "STOP_LOSS_LIMIT"), None)
+        if not tp or not sl or tp["status"] != "NEW" or sl["status"] != "NEW":
+            continue
+        try:
+            history = _call("GET", "/api/v3/allOrders", {"symbol": symbol, "limit": 200})
+            buy = next((o for o in history if o.get("orderListId") == lid
+                        and o["side"] == "BUY" and o["status"] == "FILLED"), None)
+            tp1_done = any(o["side"] == "SELL" and o["type"] == "LIMIT_MAKER" and o["status"] == "FILLED"
+                           and o.get("orderListId") != lid and abs(o["time"] - tp["time"]) <= 60_000
+                           and Decimal(o["price"]) < Decimal(tp["price"]) for o in history)
+            if not buy or not tp1_done:
+                continue          # لا شراء في القائمة = نُقل وقفها سابقاً
+            f = {x["filterType"]: x for x in _symbol_info(symbol)["filters"]}
+            tick = f["PRICE_FILTER"]["tickSize"]
+            entry = Decimal(buy["cummulativeQuoteQty"]) / Decimal(buy["executedQty"])
+            new_stop = _floor(entry * (1 + Decimal(str(offset_pct)) / 100), tick)
+            old_stop, target = Decimal(sl["stopPrice"]), Decimal(tp["price"])
+            price = Decimal(_call("GET", "/api/v3/ticker/price", {"symbol": symbol}, signed=False)["price"])
+            if new_stop <= old_stop or not (new_stop * Decimal("1.001") < price < target):
+                continue          # السعر قريب جداً: نُبقي الوقف القديم ونعيد المحاولة لاحقاً
+            qty = Decimal(sl["origQty"])
+            cancel_list(symbol, lid)
+        except Exception as e:
+            log.warning("breakeven %s: %s", symbol, e)
+            continue
+        try:
+            _oco_sell(symbol, qty, target, new_stop, tick)
+            msgs.append(f"🔒 {symbol}: تحقق TP1، نُقل الوقف إلى {_fmt(new_stop)}")
+        except Exception as e:
+            log.error("breakeven OCO %s: %s", symbol, e)
+            try:
+                _oco_sell(symbol, qty, target, old_stop, tick)
+                msgs.append(f"⚠️ {symbol}: تعذر نقل الوقف، أُعيد الوقف القديم ({e})")
+            except Exception:
+                try:                # آخر حل: لا نترك الكمية بلا وقف
+                    _call("POST", "/api/v3/order", {"symbol": symbol, "side": "SELL",
+                                                    "type": "MARKET", "quantity": _fmt(qty)})
+                    msgs.append(f"⚠️ {symbol}: تعذر وضع الوقف، بيعت الكمية المتبقية بسعر السوق")
+                except Exception as e3:
+                    msgs.append(f"🚨 {symbol}: الكمية {_fmt(qty)} قد تكون بلا وقف! افحص Binance ({e3})")
+    return msgs
