@@ -40,6 +40,7 @@ class TelegramNotifier:
         self._last_cooldown: int = 0
         self.buy_stats_fn = None   # تضبطه main.py عند تفعيل محرك Spot Buy (أمر /buystats)
         self.watch_fn = None       # تضبطه main.py (أمر /watch)
+        self.stats_fn = None       # تضبطه main.py (أمر /state)
         self.open_fn = None        # تضبطه main.py (أمر /open)
         self._offset: int = 0
         self._running = False
@@ -231,7 +232,7 @@ class TelegramNotifier:
             "🚨 إشارة عالية الخطورة (HIGH RISK) 🚨\n"
             f"🔄 REVERSAL BUY — {s['symbol']}\n"
             "انعكاس محتمل بعد هبوط حاد: شمعة رفض بذيل سفلي طويل وحجم غير معتاد.\n"
-            "الدخول عند إغلاق شمعة الرفض بلا تأكيد إضافي -- القرار على مسؤوليتك.\n\n"
+            "الدخول بعد تأكيد: إغلاق فوق أعلى شمعة الرفض -- القرار على مسؤوليتك.\n\n"
             f"Entry: {s['entry']:.6f}\n"
             f"Stop Loss: {s['sl']:.6f} (المخاطرة {fm(s.get('risk_pct'))}%)\n"
             f"TP1 (ارتداد 38.2% من الهبوط، حد أدنى 1R، إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
@@ -405,6 +406,8 @@ class TelegramNotifier:
                 self.send_text(str(chat_id), "⚠️ محرك Spot Buy غير مفعّل.")
         elif text.startswith("/watch"):
             self._send_list(chat_id, self.watch_fn)
+        elif text.startswith("/state") or text.startswith("/stats"):
+            self._send_list(chat_id, self.stats_fn)
         elif text.startswith("/open"):
             self._send_list(chat_id, self.open_fn)
 
