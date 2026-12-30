@@ -85,7 +85,7 @@ def _cancel_stale():
     return cancelled
 
 
-def _housekeeping(every_sec=60):
+def _housekeeping(every_sec=30):
     while True:
         try:
             done = _cancel_stale()
@@ -93,6 +93,12 @@ def _housekeeping(every_sec=60):
                 _say(f"🧹 [{bx.ENV}] أُلغيت أوامر دخول منتهية المهلة: {', '.join(done)}")
         except Exception:
             log.exception("housekeeping failed")
+        try:
+            if getattr(Config, "BREAKEVEN_MODE", "NONE") == "IMMEDIATE":
+                for msg in bx.move_stops_to_breakeven(getattr(Config, "BREAKEVEN_OFFSET_PCT", 0.25)):
+                    _say(f"[{bx.ENV}] {msg}")
+        except Exception:
+            log.exception("breakeven failed")
         time.sleep(every_sec)
 
 
