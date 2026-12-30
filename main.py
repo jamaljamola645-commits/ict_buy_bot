@@ -35,7 +35,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from collections import deque
 from dataclasses import dataclass, field
 from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since, log_buy_event
-from trade_tracker import add_trade as _tracker_add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades, open_trades
+from trade_tracker import add_trade as _tracker_add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades, open_trades, fetch_strategy_stats
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
 # ================================================================
@@ -119,7 +119,7 @@ from htf_bias import check_htf_bias
 from signal_engine import scan_symbol_for_new_setup, build_signal
 from entry_engine import create_pending_setup, evaluate_pending_setup, evaluate_with_catchup, signal_limit_entry
 from key_levels import KeyLevelsCache, run_level_alerts
-from reversal import detect_reversal_candle, build_reversal_signal
+from reversal import detect_reversal_candle, build_reversal_signal, new_watch, update_watch
 
 logging.basicConfig(
     level=logging.INFO,
@@ -189,13 +189,34 @@ REJECTION_REASONS_AR = {
 def format_watch_list(state) -> str:
     """نص أمر /watch: العملات التي ينتظر البوت دخولها."""
     items = sorted(list(state.data["pending_setups"].items()))   # نسخة: الأمر يأتي من خيط آخر
-    if not items:
+    reversals = sorted(list(state.data.get("reversal_watch", {}).items()))
+    if not items and not reversals:
         return "👀 لا توجد عملات قيد المراقبة حالياً."
-    lines = [f"👀 قيد المراقبة: {len(items)}"]
+    lines = [f"👀 قيد المراقبة: {len(items) + len(reversals)}"]
     for symbol, d in items:
         kind = "مراقبة ثانوية" if d.get("status") == "SECONDARY_WATCH" else "بانتظار الدخول"
         lines.append(f"\n• {symbol} ({d.get('zone_type', 'FVG')}) - {kind}\n"
                      f"  المنطقة: {d['fvg_low']:.6g} - {d['fvg_high']:.6g} | الوقف: {d['sl']:.6g}")
+    for symbol, w in reversals:
+        lines.append(f"\n• {symbol} - انعكاس بانتظار التأكيد\n"
+                     f"  إغلاق فوق: {w['level']:.6g} | أدنى قاع: {w['low']:.6g}")
+    return "\n".join(lines)
+
+
+def format_strategy_stats() -> str:
+    """نص أمر /state: عدد الصفقات المحسومة ونسبة الإصابة لكل استراتيجية."""
+    rows = fetch_strategy_stats()
+    if not rows:
+        return "📊 لا توجد صفقات بعد."
+    lines = ["📊 نسبة الإصابة (الإصابة = بلوغ TP1 قبل الوقف)"]
+    total = wins = 0
+    for r in rows:
+        total += r["closed"]; wins += r["wins"]
+        rate = f"{float(r['win_rate']):.1f}%" if r["closed"] else "-"
+        lines.append(f"\n• {r['strategy']}\n  محسومة: {r['closed']} | رابحة: {r['wins']} | "
+                     f"خاسرة: {r['losses']} | الإصابة: {rate}")
+    if total:
+        lines.append(f"\nالإجمالي: {total} صفقة | الإصابة: {100.0 * wins / total:.1f}%")
     return "\n".join(lines)
 
 
@@ -634,10 +655,13 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
     """مسار الانعكاس بعد هبوط حاد (reversal.py). يعيد استخدام شموع 15M المجلوبة في المسح بلا طلبات إضافية."""
     if not getattr(Config, "REVERSAL_ENABLED", False):
         return
+    watches = state.data.setdefault("reversal_watch", {})
+
+    # 1) شمعة رفض جديدة -> مراقبة فقط (بلا شراء)
     for symbol in universe:
-        df_15m = df_15m_cache.get(symbol)
-        if state.is_in_cooldown(symbol):
+        if symbol in watches or state.is_in_cooldown(symbol):
             continue
+        df_15m = df_15m_cache.get(symbol)
         try:
             if df_15m is None:   # يحدث عندما لا يعمل مسح SMC هذه الدورة
                 df_15m = exchange.fetch_ohlcv_df(symbol, "15m", limit=Config.SWEEP_SWING_LOOKBACK + 60)
@@ -645,7 +669,34 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
             det = detect_reversal_candle(df_15m)
             if not det or state.was_reversal_seen(symbol, det["candle_ts"]):
                 continue
+            watches[symbol] = new_watch(det)
+            state.mark_reversal_seen(symbol, det["candle_ts"])
+            log.info(f"{symbol}: 👁 شمعة رفض -> مراقبة حتى الإغلاق فوق {det['high']:.6g}")
+        except ExchangeBackoffError:
+            raise
+        except Exception as e:
+            log.warning(f"{symbol}: خطأ في اكتشاف الانعكاس ({e})")
 
+    # 2) العملات المراقبة -> إشارة عند تأكيد الارتداد
+    for symbol in list(watches):
+        if state.is_in_cooldown(symbol):
+            watches.pop(symbol)          # أُرسلت إشارة أخرى على نفس العملة
+            continue
+        df_15m = df_15m_cache.get(symbol)
+        try:
+            if df_15m is None:
+                df_15m = exchange.fetch_ohlcv_df(symbol, "15m", limit=Config.SWEEP_SWING_LOOKBACK + 60)
+                df_15m_cache[symbol] = df_15m
+            status, det = update_watch(watches[symbol], df_15m)
+            if status == "expired":
+                watches.pop(symbol)
+                log.info(f"{symbol}: انتهت مهلة مراقبة الانعكاس بلا تأكيد")
+            if status != "confirmed":
+                continue
+            limit = getattr(Config, "REVERSAL_MAX_OPEN", 2)
+            if limit and sum(t.get("source") == "REVERSAL" for t in open_trades()) >= limit:
+                log.info(f"{symbol}: تأكيد انعكاس، لكن بلغ حد الصفقات المفتوحة -> تبقى في المراقبة")
+                continue
             df_4h = get_cached_4h(exchange, symbol, cache)
             htf = check_htf_bias(df_4h)
             order_book = exchange.fetch_order_book(symbol)
@@ -668,7 +719,7 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
             signal = build_reversal_signal(symbol, det, regime, breadth, aq, htf, levels)
             log_signal_event(symbol, signal)
             if signal.get("rejected"):
-                state.mark_reversal_seen(symbol, det["candle_ts"])
+                watches.pop(symbol, None)
                 log.info(
                     f"{symbol}: انعكاس مرفوض -> {signal.get('reason')} "
                     f"{(signal.get('hard_gates') or {}).get('failed')}"
@@ -679,7 +730,7 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
             log.info(f"{symbol}: 🔄 إشارة انعكاس HIGH RISK -- drop={rv['drop_atr']} ATR vol={rv['volume_ratio']}x")
             msg_id = notifier.send_signal(signal)
             if msg_id is not None:   # فشل الإرسال لا يستهلك الشمعة ولا يبدأ التهدئة
-                state.mark_reversal_seen(symbol, det["candle_ts"])
+                watches.pop(symbol, None)
                 state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
                 if state.get_pending_setup(symbol):
                     state.remove_pending_setup(symbol)   # يمنع إشارة شراء ثانية على نفس العملة
@@ -688,7 +739,7 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
                 saved = add_trade({
                     "symbol": symbol,
                     "source": "REVERSAL",
-                    "setup_type": "REVERSAL",
+                    "setup_type": "REVERSAL_CONFIRM",
                     "entry": signal["entry"], "sl": signal["sl"],
                     "tp1": signal["tp1"], "tp2": signal["tp2"], "tp3": signal.get("tp3"),
                     "message_id": msg_id,
@@ -703,7 +754,10 @@ def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime
             raise
         except Exception as e:
             log.warning(f"{symbol}: خطأ في مسار الانعكاس ({e})")
-          
+
+    state.save()
+
+
 def build_buy_engine(exchange, state, notifier, cache: RuntimeCache):
     """
     يبني محرك Spot Buy المستقل (buy_strategy/). أي فشل هنا لا يمنع SMC من العمل: يُرجع None.
@@ -873,11 +927,12 @@ def main():
     _auto_trade_setup(notifier)
     
     notifier.start_polling()
-    log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch, /open)")
+    log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch, /open, /state)")
     
     state = StateStore(Config.STATE_FILE)
     notifier.watch_fn = lambda: format_watch_list(state)
     notifier.open_fn = format_open_trades
+    notifier.stats_fn = format_strategy_stats
     cache = RuntimeCache()
     ensure_schema()
     ensure_trades_schema()
