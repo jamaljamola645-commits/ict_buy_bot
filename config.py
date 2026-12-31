@@ -356,7 +356,7 @@ class Config:
     REVERSAL_MIN_VOLUME_RATIO = 2.0
     REVERSAL_SL_BUFFER_ATR = 0.30
     REVERSAL_WATCH_MAX_CANDLES = 96        # أقصى مدة انتظار التأكيد: 96 شمعة 15M = 24 ساعة
-    REVERSAL_MAX_OPEN = 2                  # أقصى صفقات انعكاس مفتوحة (0 = بلا حد)
+    REVERSAL_MAX_OPEN = 0                  # أقصى صفقات انعكاس مفتوحة (0 = بلا حد)
     REVERSAL_MAX_RISK_PCT = 5.0            # أقصى مخاطرة (نسبة الدخول-الوقف من الدخول)
     REVERSAL_TP1_RETR = 0.382
     REVERSAL_TP2_RETR = 0.50
@@ -383,10 +383,12 @@ class BuyConfig:
     # ---------------- رأس المال والمخاطرة (إعدادات أولية) ----------------
     CAPITAL_USDT = float(os.getenv("BUY_CAPITAL_USDT", "500"))
     RISK_PER_TRADE_PCT = 0.5            # 0.5% = 2.5 USDT على 500
-    MAX_DAILY_LOSS_PCT = 1.0            # 5 USDT
-    MAX_WEEKLY_LOSS_PCT = 2.5           # 12.5 USDT
-    MAX_OPEN_TRADES = 2
-    MAX_SIGNALS_PER_DAY = 3
+    # للاختبار على الديمو: 0 = بلا حد (القيم الأصلية: 1.0 و2.5 و2 و3)
+    MAX_DAILY_LOSS_PCT = 0
+    MAX_WEEKLY_LOSS_PCT = 0
+    MAX_OPEN_TRADES = 0
+    MAX_SIGNALS_PER_DAY = 0
+    UNLIMITED_CASH = True               # لا تُخصم الصفقات المفتوحة من رأس المال
     MIN_CASH_RESERVE_PCT = 30.0         # جزء من الرصيد يبقى نقدًا ولا يدخل في أي صفقة
     MAX_POSITION_PCT = 40.0             # سقف قيمة المركز الواحد كنسبة من رأس المال
     MIN_NOTIONAL_USDT = 10.0            # أقل قيمة أمر عملية (تقديري، يُراجع مع قيود Binance الفعلية للرمز)
