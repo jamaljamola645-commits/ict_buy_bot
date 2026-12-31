@@ -56,7 +56,8 @@ def _execute(t: dict):
         if symbol in busy:
             _say(f"⏭️ [{bx.ENV}] تخطي {symbol}: توجد صفقة مفتوحة عليه")
             return
-        if len(busy) >= int(os.getenv("MAX_OPEN_TRADES", "3")):
+        limit = int(os.getenv("MAX_OPEN_TRADES", "0"))      # 0 = بلا حد
+        if limit and len(busy) >= limit:
             _say(f"⏭️ [{bx.ENV}] تخطي {symbol}: بلغنا الحد الأقصى للصفقات المتزامنة")
             return
         r = bx.place_signal_trade(symbol, t["entry"], t["sl"], t.get("tp1"), t.get("tp2"),
