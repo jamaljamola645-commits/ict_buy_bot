@@ -27,13 +27,13 @@ class RiskState:
 def check_limits(rs: RiskState, cfg) -> str | None:
     """يُرجع سبب المنع أو None."""
     cap = cfg.CAPITAL_USDT
-    if rs.signals_today >= cfg.MAX_SIGNALS_PER_DAY:
+    if cfg.MAX_SIGNALS_PER_DAY and rs.signals_today >= cfg.MAX_SIGNALS_PER_DAY:
         return "daily_signal_cap_reached"
-    if rs.open_trades >= cfg.MAX_OPEN_TRADES:
+    if cfg.MAX_OPEN_TRADES and rs.open_trades >= cfg.MAX_OPEN_TRADES:
         return "max_open_trades_reached"
-    if rs.loss_today_usdt >= cap * cfg.MAX_DAILY_LOSS_PCT / 100.0:
+    if cfg.MAX_DAILY_LOSS_PCT and rs.loss_today_usdt >= cap * cfg.MAX_DAILY_LOSS_PCT / 100.0:
         return "daily_loss_limit_reached"
-    if rs.loss_week_usdt >= cap * cfg.MAX_WEEKLY_LOSS_PCT / 100.0:
+    if cfg.MAX_WEEKLY_LOSS_PCT and rs.loss_week_usdt >= cap * cfg.MAX_WEEKLY_LOSS_PCT / 100.0:
         return "weekly_loss_limit_reached"
     return None
 
@@ -99,7 +99,7 @@ def build_trade_plan(setup, atr_1h: float, atr_15m: float, cfg, rs: RiskState, d
     qty = risk_target / loss_per_unit
     notional = qty * entry
 
-    deployable = cfg.CAPITAL_USDT * (1.0 - cfg.MIN_CASH_RESERVE_PCT / 100.0) - rs.open_notional_usdt
+    deployable = cfg.CAPITAL_USDT * (1.0 - cfg.MIN_CASH_RESERVE_PCT / 100.0) - (0.0 if getattr(cfg, "UNLIMITED_CASH", False) else rs.open_notional_usdt)
     cap_notional = min(cfg.CAPITAL_USDT * cfg.MAX_POSITION_PCT / 100.0, deployable)
     if cap_notional < cfg.MIN_NOTIONAL_USDT:
         return None, "insufficient_available_cash"
