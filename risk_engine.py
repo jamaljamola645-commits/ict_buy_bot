@@ -52,6 +52,11 @@ def compute_h1_levels(df_1h, entry: float, current_sl: float | None = None) -> d
     min_tp2 = entry + Config.H1_TP2_MIN_R * risk
     tp1 = next((x for x in highs if x >= min_tp1), min_tp1)
     tp2 = next((x for x in highs if x >= min_tp2 and x > tp1), max(min_tp2, tp1 + risk))
+    # TP1 تحت القمة بهامش صغير (لا يساويها)، ولا ينزل عن الحد الأدنى H1_TP1_MIN_R.
+    # يُطبَّق بعد حساب TP2 كي يبقى TP2 كما كان. إن لم توجد قمة يبقى TP1 = 1R.
+    if tp1 in highs:
+        tp_buf = getattr(Config, "H1_TP_BUFFER_ATR", 0.10) * float(atr(df_1h, 14).iloc[-1])
+        tp1 = max(tp1 - tp_buf, min_tp1)
     return {"sl": sl, "tp1": tp1, "tp2": tp2}
 
 
