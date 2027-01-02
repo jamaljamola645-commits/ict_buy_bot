@@ -29,14 +29,13 @@ from __future__ import annotations
 import logging
 import time
 import os
-import sys
 import threading
 import pandas as pd
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from collections import deque
 from dataclasses import dataclass, field
 from signal_log import log_signal_event, ensure_schema, log_setup_event, log_regime_snapshot, get_breadth_min_since, log_buy_event
-from trade_tracker import add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades
+from trade_tracker import add_trade as _tracker_add_trade, check_active_trades, ensure_trades_schema, fetch_buy_trades, open_trades, fetch_strategy_stats
 # ================================================================
 # 1. خادم HTTP للـ Health Check (لكي يعمل البوت كـ Web Service على Render)
 # ================================================================
@@ -120,13 +119,40 @@ from htf_bias import check_htf_bias
 from signal_engine import scan_symbol_for_new_setup, build_signal
 from entry_engine import create_pending_setup, evaluate_pending_setup, evaluate_with_catchup, signal_limit_entry
 from key_levels import KeyLevelsCache, run_level_alerts
-from reversal import detect_reversal_candle, build_reversal_signal
+from reversal import detect_reversal_candle, build_reversal_signal, new_watch, update_watch
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 log = logging.getLogger("ICT-Buy-Bot")
+
+
+def add_trade(t: dict) -> bool:
+    """يحفظ الصفقة للمتابعة (trade_tracker) ثم يرسلها للتنفيذ التلقائي على Binance إن كان AUTO_TRADE=1.
+    كل مسارات الإشارات تمر من هنا بعد وصول الرسالة فعلياً. أي فشل في التنفيذ لا يؤثر على البوت."""
+    saved = _tracker_add_trade(t)
+    # استراتيجية الانعكاس اختبارية وبلا بوابات حماية: لا تُنفَّذ بأموال أبدًا.
+    if os.getenv("AUTO_TRADE") == "1" and t.get("source") != "REVERSAL":
+        try:
+            import auto_trade
+            auto_trade.submit(t)
+        except Exception as e:
+            log.warning(f"{t.get('symbol')}: تعذّر تمرير الإشارة للتنفيذ التلقائي ({e})")
+    return saved
+
+
+def _auto_trade_setup(notifier) -> None:
+    if os.getenv("AUTO_TRADE") != "1":
+        return
+    try:
+        import auto_trade, binance_exec
+        auto_trade.set_notifier(notifier)
+        auto_trade.start_housekeeping()
+        log.info(f"🤖 التنفيذ التلقائي مفعّل على Binance [{binance_exec.ENV}]")
+        notifier.send_text(notifier.state_chat_id, f"🤖 التنفيذ التلقائي مفعّل [{binance_exec.ENV}]")
+    except Exception as e:
+        log.exception(f"تعذّر تفعيل التنفيذ التلقائي ({e}) -- يستمر البوت بدونه.")
 
 # ----------------------------------------------------------------------
 # ثوابت تُقرأ من config.py إن وُجدت، وإلا تُستخدم هذه الافتراضيات مباشرة
@@ -158,10 +184,59 @@ REJECTION_REASONS_AR = {
     "non_positive_expected_value": "القيمة المتوقعة (EV) سلبية",
     "score_below_invalid_threshold": "التقييم النهائي أقل من الحد الأدنى",
     "price_extended_chasing": "السعر ابتعد كثيرًا عن منطقة الدخول (مطاردة سعر)",
-    "score_below_smc_min": "تقييم الإشارة أقل من الحد الأدنى لاستراتيجية SMC",
     "breadth_medium_requires_min_score": "اتساع السوق متوسط (40-55%) والتقييم أقل من الحد المطلوب",
     "breadth_weak_requires_min_score": "اتساع السوق ضعيف (أقل من 40%) والتقييم أقل من الحد المطلوب",
 }
+def format_watch_list(state) -> str:
+    """نص أمر /watch: العملات التي ينتظر البوت دخولها."""
+    items = sorted(list(state.data["pending_setups"].items()))   # نسخة: الأمر يأتي من خيط آخر
+    reversals = sorted(list(state.data.get("reversal_watch", {}).items()))
+    if not items and not reversals:
+        return "👀 لا توجد عملات قيد المراقبة حالياً."
+    lines = [f"👀 قيد المراقبة: {len(items) + len(reversals)}"]
+    for symbol, d in items:
+        kind = "مراقبة ثانوية" if d.get("status") == "SECONDARY_WATCH" else "بانتظار الدخول"
+        lines.append(f"\n• {symbol} ({d.get('zone_type', 'FVG')}) - {kind}\n"
+                     f"  المنطقة: {d['fvg_low']:.6g} - {d['fvg_high']:.6g} | الوقف: {d['sl']:.6g}")
+    for symbol, w in reversals:
+        lines.append(f"\n• {symbol} - انعكاس (1H) بانتظار التأكيد\n"
+                     f"  إغلاق فوق: {w['level']:.6g} | أدنى قاع: {w['low']:.6g}")
+    return "\n".join(lines)
+
+
+def format_strategy_stats() -> str:
+    """نص أمر /state: عدد الصفقات المحسومة ونسبة الإصابة لكل استراتيجية."""
+    rows = fetch_strategy_stats()
+    if not rows:
+        return "📊 لا توجد صفقات بعد."
+    lines = ["📊 نسبة الإصابة (الإصابة = بلوغ TP1 قبل الوقف)"]
+    total = wins = 0
+    for r in rows:
+        total += r["closed"]; wins += r["wins"]
+        rate = f"{float(r['win_rate']):.1f}%" if r["closed"] else "-"
+        lines.append(f"\n• {r['strategy']}\n  محسومة: {r['closed']} | رابحة: {r['wins']} | "
+                     f"خاسرة: {r['losses']} | الإصابة: {rate}")
+    if total:
+        lines.append(f"\nالإجمالي: {total} صفقة | الإصابة: {100.0 * wins / total:.1f}%")
+    return "\n".join(lines)
+
+
+def format_open_trades() -> str:
+    """نص أمر /open: الإشارات المفتوحة في متابعة البوت."""
+    trades = open_trades()
+    if not trades:
+        return "📂 لا توجد صفقات مفتوحة في المتابعة."
+    lines = [f"📂 الصفقات المفتوحة: {len(trades)}"]
+    for t in trades:
+        state_ar = "منفذة" if t.get("filled", True) else "بانتظار وصول السعر للدخول"
+        if t.get("tp1_hit"):
+            state_ar += " | تحقق TP1 ✅"
+        lines.append(f"\n• {t['symbol']} - {state_ar}\n"
+                     f"  دخول: {t['entry']:.6g} | وقف: {t['sl']:.6g}\n"
+                     f"  TP1: {t['tp1']:.6g}" + (f" | TP2: {t['tp2']:.6g}" if t['tp2'] > t['tp1'] else ""))
+    return "\n".join(lines)
+
+
 SECONDARY_WATCH_REASONS_AR = {
     "no_retracement_before_expiry": "لم يصل السعر لمنطقة الدخول خلال النافذة الأساسية -- تم تمديد المراقبة",
     "price_confirmation_not_reached_before_expiry": "وصل السعر لمنطقة الدخول لكن لم يتأكد خلال النافذة الأساسية -- تم تمديد المراقبة",
@@ -262,11 +337,6 @@ def _blocked_summary_ar(setup) -> str:
 def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cache, cache: RuntimeCache) -> None:
     """يمرّ على كل الـpending setups الحالية ويقرر: TRIGGER / CANCEL / EXPIRE / WAIT."""
     for symbol, setup in state.all_pending_setups().items():
-        if Config.is_tokenized_stock(symbol):
-            # setup قديم على سهم مرمّز (قبل الاستبعاد): يُحذف بصمت ولا تُرسل له أي إشارة
-            log.info(f"{symbol}: سهم مرمّز مستبعد -- حذف الـsetup المعلّق.")
-            state.remove_pending_setup(symbol)
-            continue
         try:
             df_15m = df_15m_cache.get(symbol)
             if df_15m is None:
@@ -405,6 +475,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                 trade_sl = float(_rec.get("new_sl", setup.sl)) 
                 market_price = float(df_15m["close"].iloc[-1])
                 live_entry = min(market_price, signal_limit_entry(setup))   # الإشارة تحمل سعر دخول Limit داخل المنطقة؛ لا مطاردة
+                df_1h = exchange.fetch_ohlcv_df(symbol, "1h", limit=200)
                 signal = build_signal(
                     symbol=symbol,
                     entry=live_entry,
@@ -421,6 +492,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     zone=zone_full,
                     confirmation=result.get("confirmation"),
                     key_levels=_levels,
+                    df_1h=df_1h,
                 )
                 signal["setup_entry_price"] = setup.entry_price
                 signal["market_price"] = market_price
@@ -433,7 +505,7 @@ def update_pending_setups(exchange, state, notifier, regime, breadth, df_15m_cac
                     log.info(f"{symbol}: تم رفض الإشارة عند التفعيل -> {signal.get('reason')}")
                     reason_ar = REJECTION_REASONS_AR.get(signal.get("reason"), signal.get("reason", "غير معروف"))
                     details = _format_hard_gate_failures(signal) if signal.get("reason") == "hard_gate_failed" else ""
-                    if signal.get("reason") in ("score_below_smc_min", "breadth_medium_requires_min_score", "breadth_weak_requires_min_score"):
+                    if signal.get("reason") in ("breadth_medium_requires_min_score", "breadth_weak_requires_min_score"):
                         details = _format_score_gate_details(signal)
                     if signal.get("reason") == "price_extended_chasing":
                         details = f"entry={signal.get('entry'):.6f} | zone_high={signal.get('zone_high'):.6f}"
@@ -527,7 +599,8 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache
                 continue
 
             setup = create_pending_setup(
-                symbol, sw, disp, zone_dict, detection.get("atr_val", 0.0), now_ts=time.time()
+                symbol, sw, disp, zone_dict, detection.get("atr_val", 0.0), now_ts=time.time(),
+                df_1h=exchange.fetch_ohlcv_df(symbol, "1h", limit=200),
             )
             state.add_pending_setup(setup)
 
@@ -579,70 +652,74 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache
             log.warning(f"{symbol}: خطأ أثناء المسح ({e})")
             continue
 
-def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime, breadth, cache) -> None:
-    """مسار الانعكاس بعد هبوط حاد (reversal.py). يعيد استخدام شموع 15M المجلوبة في المسح بلا طلبات إضافية."""
+def scan_for_reversals(exchange, state, notifier, universe, regime, breadth) -> None:
+    """استراتيجية الانعكاس على 1H (reversal.py). تعمل في كل حالات السوق بلا بوابات منع."""
     if not getattr(Config, "REVERSAL_ENABLED", False):
         return
-    for symbol in universe:
-        df_15m = df_15m_cache.get(symbol)
-        if df_15m is None or state.is_in_cooldown(symbol) or state.get_pending_setup(symbol):
+    watches = state.data.setdefault("reversal_watch", {})
+    for symbol in [s for s, w in watches.items() if w.get("v") != 2]:
+        watches.pop(symbol)          # مراقبة من المنطق القديم
+    busy = {t["symbol"] for t in open_trades() if t.get("source") == "REVERSAL"}
+
+    for symbol in sorted(set(universe) | set(watches)):
+        if symbol in busy:
             continue
         try:
-            det = detect_reversal_candle(df_15m)
-            if not det or state.was_reversal_seen(symbol, det["candle_ts"]):
+            df_1h = exchange.fetch_ohlcv_df(symbol, "1h", limit=Config.REVERSAL_H1_CANDLES)
+            if symbol not in watches:
+                det = detect_reversal_candle(df_1h)
+                if det and not state.was_reversal_seen(symbol, det["candle_ts"]):
+                    watches[symbol] = new_watch(det)
+                    state.mark_reversal_seen(symbol, det["candle_ts"])
+                    log.info(f"{symbol}: 👁 شمعة قاع 1H -> مراقبة حتى الإغلاق فوق {det['level']:.6g}")
                 continue
-            state.mark_reversal_seen(symbol, det["candle_ts"])   # قبل أي طلب شبكة: شمعة واحدة = محاولة واحدة
 
-            df_4h = get_cached_4h(exchange, symbol, cache)
-            htf = check_htf_bias(df_4h)
-            order_book = exchange.fetch_order_book(symbol)
-            ticker = exchange.fetch_ticker(symbol)
-            aq = check_asset_quality(
-                symbol,
-                quote_volume_24h=ticker.get("quoteVolume") or 0,
-                order_book=order_book,
-                daily_quote_volume_history=None,
-                listing_age_days=exchange.get_listing_age_days(symbol),
-                tick_size=exchange.get_price_tick(symbol),
-            )
-            try:
-                levels = cache.level_cache.ensure(exchange, symbol) if getattr(Config, "KEY_LEVELS_ENABLED", False) else None
-            except ExchangeBackoffError:
-                raise
-            except Exception:
-                levels = None
+            before = dict(watches[symbol])
+            status, det = update_watch(watches[symbol], df_1h)
+            if status == "expired":
+                watches.pop(symbol)
+                log.info(f"{symbol}: انتهت مراقبة الانعكاس بلا تأكيد صالح")
+            if status != "confirmed":
+                continue
 
-            signal = build_reversal_signal(symbol, det, regime, breadth, aq, htf, levels)
+            signal = build_reversal_signal(symbol, det, df_1h, regime, breadth)
             log_signal_event(symbol, signal)
             if signal.get("rejected"):
-                log.info(
-                    f"{symbol}: انعكاس مرفوض -> {signal.get('reason')} "
-                    f"{(signal.get('hard_gates') or {}).get('failed')}"
-                )
+                watches.pop(symbol)
+                log.info(f"{symbol}: انعكاس بلا إشارة -> {signal.get('reason')}")
                 continue
 
-            rv = signal["reversal"]
-            log.info(f"{symbol}: 🔄 إشارة انعكاس HIGH RISK -- drop={rv['drop_atr']} ATR vol={rv['volume_ratio']}x")
             msg_id = notifier.send_signal(signal)
-            state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
-            if msg_id is not None:
-                saved = add_trade({
-                    "symbol": symbol,
-                    "entry": signal["entry"], "sl": signal["sl"],
-                    "tp1": signal["tp1"], "tp2": signal["tp2"], "tp3": signal.get("tp3"),
-                    "message_id": msg_id,
-                    "start_candle_ts": str(df_15m.index[-1]),
-                })
-                if not saved:
-                    notifier.send_text(
-                        notifier.state_chat_id,
-                        f"⚠️ {symbol}: لم تُحفظ الصفقة في Neon -- لن تصل تنبيهات TP/SL لهذه الإشارة.",
-                    )
+            if msg_id is None:
+                watches[symbol] = before     # فشل الإرسال: تُعاد المحاولة في الدورة القادمة
+                continue
+            watches.pop(symbol)
+            # آخر شمعة 15M مغلقة الآن: المتتبع لا يحتسب شموعًا سبقت الإشارة
+            start_ts = pd.Timestamp.now(tz="UTC").tz_localize(None).floor("15min") - pd.Timedelta(minutes=15)
+            saved = add_trade({
+                "symbol": symbol,
+                "source": "REVERSAL",
+                "setup_type": "REVERSAL_RETEST",
+                "entry": signal["entry"], "sl": signal["sl"],
+                "tp1": signal["tp1"], "tp2": signal["tp2"],
+                "entry_is_limit": True,
+                "market_regime": f"{signal['btc_regime_status']}|breadth={signal['breadth_pct']:.1f}",
+                "message_id": msg_id,
+                "start_candle_ts": str(start_ts),
+            })
+            if not saved:
+                notifier.send_text(
+                    notifier.state_chat_id,
+                    f"⚠️ {symbol}: لم تُحفظ الصفقة في Neon -- لن تصل تنبيهات TP/SL لهذه الإشارة.",
+                )
         except ExchangeBackoffError:
             raise
         except Exception as e:
             log.warning(f"{symbol}: خطأ في مسار الانعكاس ({e})")
-          
+
+    state.save()
+
+
 def build_buy_engine(exchange, state, notifier, cache: RuntimeCache):
     """
     يبني محرك Spot Buy المستقل (buy_strategy/). أي فشل هنا لا يمنع SMC من العمل: يُرجع None.
@@ -652,12 +729,12 @@ def build_buy_engine(exchange, state, notifier, cache: RuntimeCache):
         log.info("المحرك الجديد (Spot Buy) معطّل (BUY_ENGINE_ENABLED=false).")
         return None
     try:
-        # حزمة buy_strategy موجودة في المستودع داخل buy_engine_update/ (وليس في الجذر): نضيف مسارها للاستيراد،
-        # وإلا يفشل الاستيراد (No module named 'buy_strategy') ويعمل SMC وحده دون محرك الشراء.
-        _here = os.path.dirname(os.path.abspath(__file__))
-        for _cand in (_here, os.path.join(_here, "buy_engine_update")):
-            if os.path.isdir(os.path.join(_cand, "buy_strategy")) and _cand not in sys.path:
-                sys.path.insert(0, _cand)
+        # المجلد buy_strategy موجود داخل buy_engine_update/ وليس في الجذر: نضيفه لمسار الاستيراد
+        # (append لا insert، كي لا يحجب أي ملف في الجذر يحمل الاسم نفسه).
+        import sys as _sys
+        _be_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "buy_engine_update")
+        if os.path.isdir(_be_dir) and _be_dir not in _sys.path:
+            _sys.path.append(_be_dir)
         from buy_strategy import BuyEngine, ExchangeDataProvider, BuyStateManager, stats as buy_stats
         provider = ExchangeDataProvider(
             exchange, BuyConfig, get_4h_fn=lambda sym: get_cached_4h(exchange, sym, cache),
@@ -751,6 +828,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
         notifier.update_state(regime, breadth, 0, 0)
         # المحرك الجديد مستقل عن بوابة SMC: يعمل حتى أثناء SHOCK (استراتيجية Capitulation مصمَّمة لما بعد الانهيار)
         run_buy_engine_safely(cache, universe, regime, breadth, df_15m_cache)
+        scan_for_reversals(exchange, state, notifier, universe, regime, breadth)   # تعمل حتى أثناء SHOCK
         return
     if not regime["trend_ok"] or not regime["vol_regime_ok"]:
         log.info("BTC regime غير مقبول -> تخطي البحث عن setups جديدة هذه الدورة.")
@@ -773,7 +851,6 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
         if macro_blocked:
             log.info("بيئة السوق معاكسة -- يستمر المسح وستُصنَّف الإشارات HIGH RISK.")
         scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache)
-        scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime, breadth, cache)
       
     # تحديث الحالة المخزنة للرد على الأوامر
     pending_count = len(state.data.get("pending_setups", {}))
@@ -783,6 +860,9 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
 
     # 4) محرك Spot Buy المستقل: يعمل دائمًا بالتوازي (حتى لو لم تظهر أي إشارة SMC أو كانت بوابة SMC مغلقة)
     run_buy_engine_safely(cache, universe, regime, breadth, df_15m_cache)
+
+    # 5) الانعكاس أخيرًا: طلباته أو حظرها لا يؤخر SMC ولا المحرك الجديد. بلا بوابات سوق.
+    scan_for_reversals(exchange, state, notifier, universe, regime, breadth)
 
 
 def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
@@ -807,11 +887,15 @@ def main():
         state_chat = state_chat or signal_chat
     
     notifier = TelegramNotifier(Config.TELEGRAM_BOT_TOKEN, signal_chat, state_chat)
+    _auto_trade_setup(notifier)
     
     notifier.start_polling()
-    log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch)")
+    log.info("🔄 تم تفعيل الاستماع للأوامر (/regime, /breadth, /watch, /open, /state)")
     
     state = StateStore(Config.STATE_FILE)
+    notifier.watch_fn = lambda: format_watch_list(state)
+    notifier.open_fn = format_open_trades
+    notifier.stats_fn = format_strategy_stats
     cache = RuntimeCache()
     ensure_schema()
     ensure_trades_schema()
