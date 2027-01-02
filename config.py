@@ -343,25 +343,22 @@ class Config:
     SL_BREACH_MAX_DEPTH_ATR = 1.5           # أقصى عمق تحت الستوب القديم (بالـATR)، أعمق = انهيار -> إلغاء
     SL_BREACH_MAX_RISK_MULT = 2.0           # أقصى توسّع للمخاطرة بعد نقل الستوب
     SL_BREACH_REQUIRE_VOLUME_RECLAIM = True # بعد الاختراق: استعادة بحجم فقط
-    # === المرحلة 3: الانعكاس بعد هبوط حاد (HIGH RISK) -- فرضيات مبدئية تحتاج معايرة ===
+    # === الانعكاس: كسر ثم إعادة اختبار شمعة القاع على فريم الساعة (اختبارية، بلا بوابات منع) ===
     REVERSAL_ENABLED = True
-    REVERSAL_ALLOW_BAD_MACRO = False       # True = إشارات انعكاس حتى لو اتجاه/تقلب BTC غير مقبول (الصدمة تبقى حاجزة)
-    REVERSAL_DROP_LOOKBACK = 32            # نافذة الهبوط: 32 شمعة 15M = 8 ساعات
-    REVERSAL_MIN_DROP_ATR = 6.0            # من أعلى قمة بالنافذة حتى قاع الذيل
-    REVERSAL_MIN_PRIOR_DROP_ATR = 3.0      # الهبوط يجب أن يسبق شمعة الرفض
+    REVERSAL_H1_CANDLES = 200
+    REVERSAL_DROP_LOOKBACK = 48            # نافذة الهبوط بشموع الساعة
+    REVERSAL_MIN_DROP_PCT = 5.0            # من أعلى قمة بالنافذة حتى قاع شمعة القاع
     REVERSAL_LOCAL_LOW_CANDLES = 8
-    REVERSAL_MIN_WICK_RATIO = 0.50
-    REVERSAL_MIN_WICK_ATR = 1.0
-    REVERSAL_MIN_CLOSE_POSITION = 0.50
+    REVERSAL_MIN_BODY_ATR = 0.8            # جسم شمعة القاع الحمراء بالـATR
     REVERSAL_VOLUME_LOOKBACK = 96
-    REVERSAL_MIN_VOLUME_RATIO = 2.0
+    REVERSAL_MIN_VOLUME_RATIO = 1.5        # حجم شمعة القاع / وسيط الحجم
+    REVERSAL_CONFIRM_MAX_CANDLES = 12      # مهلة التأكيد: 12 ساعة
+    REVERSAL_CONFIRM_MIN_BODY_RATIO = 0.5  # جسم شمعة التأكيد من مداها
+    REVERSAL_CONFIRM_MIN_VOLUME_RATIO = 1.2
     REVERSAL_SL_BUFFER_ATR = 0.30
-    REVERSAL_WATCH_MAX_CANDLES = 96        # أقصى مدة انتظار التأكيد: 96 شمعة 15M = 24 ساعة
-    REVERSAL_MAX_OPEN = 0                  # أقصى صفقات انعكاس مفتوحة (0 = بلا حد)
-    REVERSAL_MAX_RISK_PCT = 5.0            # أقصى مخاطرة (نسبة الدخول-الوقف من الدخول)
-    REVERSAL_TP1_RETR = 0.382
-    REVERSAL_TP2_RETR = 0.50
-    REVERSAL_TP3_RETR = 0.618
+    REVERSAL_TARGET_MARGIN_PCT = 0.2       # الهدف أسفل القمة بهذا الهامش
+    REVERSAL_MIN_TARGET_PCT = 0.5          # تُتجاهل القمم الأقرب من هذا
+    REVERSAL_MAX_TARGET_PCT = 3.0
     BEARISH_OK_IF_CLOSE_ABOVE_ZONE = True    # شمعة حمراء تُقبل إن لمست المنطقة وأغلقت فوق حدها العلوي كاملًا
     CHASE_BLOCKS_CONFIRMATION = False        # False: ابتعاد السعر لا يحجب التأكيد (الإشارة تحمل سعر دخول Limit)
     SIGNAL_ENTRY_ZONE_RATIO = 0.75           # سعر الدخول في الإشارة: 75% من عرض المنطقة (0.5 = المنتصف، 1.0 = السقف)

@@ -218,33 +218,24 @@ class TelegramNotifier:
 
     @staticmethod
     def _format_reversal(s: dict) -> str:
-        """رسالة إشارة الانعكاس بعد هبوط حاد (HIGH RISK دائمًا)."""
+        """رسالة إشارة الانعكاس (كسر ثم إعادة اختبار على 1H)."""
         fm = TelegramNotifier._fmt
         r = s.get("reversal") or {}
         macro = "، ".join(_MACRO_WARNING_AR.get(w, w) for w in (s.get("macro_warnings") or []))
         macro_line = f"⚠️ بيئة السوق العامة معاكسة: {macro}\n" if macro else ""
-        htf_line = "" if s.get("htf_trend_ok") else "⚠️ ضد اتجاه 4H: الانعكاس عكس الاتجاه الأكبر.\n"
-        tp3_line = f"TP3 (ارتداد 61.8%): {s['tp3']:.6f}\n" if s.get("tp3") else ""
-        kl_line = f"{s['key_level_note']}\n" if s.get("key_level_note") else ""
-        hist_line = f"{s['historical_low_note']}\n" if s.get("historical_low_note") else ""
-        wick_pct = (r.get("wick_ratio") or 0) * 100
+        tp_name = "أقرب قمة 1H" if s.get("tp_source") == "swing_high" else "الحد الأقصى"
         return (
-            "🚨 إشارة عالية الخطورة (HIGH RISK) 🚨\n"
-            f"🔄 REVERSAL BUY — {s['symbol']}\n"
-            "انعكاس محتمل بعد هبوط حاد: شمعة رفض بذيل سفلي طويل وحجم غير معتاد.\n"
-            "الدخول بعد تأكيد: إغلاق فوق أعلى شمعة الرفض -- القرار على مسؤوليتك.\n\n"
-            f"Entry: {s['entry']:.6f}\n"
+            "🚨 إشارة اختبارية عالية الخطورة (HIGH RISK) 🚨\n"
+            f"🔄 REVERSAL RETEST (1H) — {s['symbol']}\n"
+            "أمر Limit: انتظر عودة السعر لاختبار أعلى جسم شمعة القاع. لا تدخل بسعر السوق.\n\n"
+            f"Entry (Limit): {s['entry']:.6f}\n"
             f"Stop Loss: {s['sl']:.6f} (المخاطرة {fm(s.get('risk_pct'))}%)\n"
-            f"TP1 (ارتداد 38.2% من الهبوط، حد أدنى 1R، إغلاق {s['tp1_close_pct']:.0f}%): {s['tp1']:.6f}\n"
-            f"TP2 (ارتداد 50%، حد أدنى 2R): {s['tp2']:.6f}\n"
-            f"{tp3_line}\n"
-            f"Blended Net RR (بعد التكاليف): {fm(s.get('net_rr'))}\n\n"
-            f"الهبوط: {fm(r.get('drop_atr'), '.1f')} ATR ({fm(r.get('drop_pct'))}%)\n"
-            f"الذيل السفلي: {wick_pct:.0f}% من الشمعة ({fm(r.get('wick_atr'))} ATR)\n"
-            f"الحجم: {fm(r.get('volume_ratio'))}× المعتاد\n"
-            f"{kl_line}{hist_line}{macro_line}{htf_line}"
-            f"BTC Regime: {s.get('btc_regime_status')} | Market Breadth: {fm(s.get('breadth_pct'), '.1f')}%\n\n"
-            "⚠️ إشارة بحثية آلية غير مُثبتة الربحية (تتطلب Backtest قبل التداول الحقيقي)."
+            f"TP ({tp_name}): {s['tp1']:.6f} (+{fm(s.get('reward_pct'))}%)\n"
+            f"Net RR (بعد الرسوم): {fm(s.get('net_rr'))}\n\n"
+            f"الهبوط: {fm(r.get('drop_pct'))}%\n"
+            f"حجم شمعة القاع: {fm(r.get('volume_ratio'))}× | حجم التأكيد: {fm(r.get('confirm_volume_ratio'))}×\n"
+            f"{macro_line}"
+            f"BTC Regime: {s.get('btc_regime_status')} | Market Breadth: {fm(s.get('breadth_pct'), '.1f')}%"
         )
     # ------------------------------------------------------------------
     # 🆕 setup جديد (ترسل إلى قروب المتابعة)

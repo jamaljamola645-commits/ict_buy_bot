@@ -84,6 +84,8 @@ ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS risk_usdt DOUBLE PRECISION;
 ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS position_usdt DOUBLE PRECISION;
 ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS signal_id TEXT;
 ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+-- أدنى سعر بعد التفعيل (صفقات REVERSAL) لضبط الوقف من النتائج
+ALTER TABLE active_trades ADD COLUMN IF NOT EXISTS min_low DOUBLE PRECISION;
 CREATE INDEX IF NOT EXISTS idx_active_trades_source ON active_trades (source);
 
 -- نتيجة الصفقة للباكتست: OPEN (جارية/لم تُحسم) | SUCCESS (بلغت TP1 قبل الوقف) | LOSS (ضُرب الوقف قبل TP1)
@@ -109,6 +111,7 @@ SELECT strategy,
 FROM (SELECT result,
              CASE WHEN source = 'BUY_ENGINE' THEN 'Spot: ' || COALESCE(strategy_name, '?')
                   WHEN setup_type = 'REVERSAL_CONFIRM' THEN 'REVERSAL (بتأكيد)'
+                  WHEN setup_type = 'REVERSAL_RETEST' THEN 'REVERSAL (إعادة اختبار 1H)'
                   ELSE source END AS strategy
       FROM active_trades) t
 GROUP BY strategy;
@@ -124,7 +127,7 @@ _pending_flag: bool | None = None    # None = مجهول، True = يوجد تن�
 _pending_slot = -1
 _buy_cache: dict = {}                # days -> (slot, rows)
 _UPDATABLE = {"tp1_hit", "tp2_hit", "tp3_hit", "last_candle_ts", "status", "closed_reason", "filled", "fill_ts",
-              "result", "result_ts"}
+              "result", "result_ts", "min_low"}
 _MAX_ALERT_ATTEMPTS = 60   # ~60 دورة (≈ ساعة) ثم يُعلَّم FAILED ويُسجَّل خطأ
 
 
@@ -349,7 +352,10 @@ def _process_candles(t: dict, candles) -> None:
     entry, sl = float(t["entry"]), float(t["sl"])
     be_mode = getattr(Config, "BREAKEVEN_MODE", "NONE") == "IMMEDIATE"
 
-    levels = [("TP1", float(t["tp1"]), "tp1_hit"), ("TP2", float(t["tp2"]), "tp2_hit")]
+    levels = [("TP1", float(t["tp1"]), "tp1_hit")]
+    track_low = t.get("source") == "REVERSAL"
+    if not track_low or float(t["tp2"]) > float(t["tp1"]):   # الانعكاس: هدف واحد إن تساويا
+        levels.append(("TP2", float(t["tp2"]), "tp2_hit"))
     if t.get("tp3") is not None:
         levels.append(("TP3", float(t["tp3"]), "tp3_hit"))
     flags = {k: bool(t.get(k)) for _, _, k in levels}
@@ -368,6 +374,8 @@ def _process_candles(t: dict, candles) -> None:
                 stopped = low <= sl
                 fields = {"filled": True, "fill_ts": last_ts, "last_candle_ts": last_ts}
                 alerts = [{"kind": "FILL", "price": entry}]
+                if track_low:
+                    fields["min_low"] = low
                 if stopped:
                     fields.update(status="CLOSED", closed_reason="SL", result="LOSS", result_ts=last_ts)
                     alerts.append({"kind": "SL", "price": sl, "breakeven": False})
@@ -394,6 +402,8 @@ def _process_candles(t: dict, candles) -> None:
         alerts: list = []
         new_flags = dict(flags)
         finished = False
+        if track_low and low < float(t.get("min_low") or entry):
+            fields["min_low"] = low
 
         if low <= stop:
             fields.update(status="CLOSED", closed_reason="BE" if be_active else "SL")
@@ -410,7 +420,7 @@ def _process_candles(t: dict, candles) -> None:
                     fields[key] = True
                     if key == "tp1_hit" and t.get("result") != "SUCCESS":
                         fields.update(result="SUCCESS", result_ts=last_ts)   # أول هدف تحقق قبل الوقف
-                    note = "انقل الوقف إلى سعر الدخول (Breakeven)" if (be_mode and lvl == "TP1") else None
+                    note = "انقل الوقف إلى سعر الدخول (Breakeven)" if (be_mode and lvl == "TP1" and len(levels) > 1) else None
                     alerts.append({"kind": "TP", "level": lvl, "price": price, "note": note})
             if new_flags[levels[-1][2]]:
                 fields.update(status="CLOSED", closed_reason="ALL_TARGETS")

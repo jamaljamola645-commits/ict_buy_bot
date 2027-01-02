@@ -132,7 +132,8 @@ def add_trade(t: dict) -> bool:
     """يحفظ الصفقة للمتابعة (trade_tracker) ثم يرسلها للتنفيذ التلقائي على Binance إن كان AUTO_TRADE=1.
     كل مسارات الإشارات تمر من هنا بعد وصول الرسالة فعلياً. أي فشل في التنفيذ لا يؤثر على البوت."""
     saved = _tracker_add_trade(t)
-    if os.getenv("AUTO_TRADE") == "1":
+    # استراتيجية الانعكاس اختبارية وبلا بوابات حماية: لا تُنفَّذ بأموال أبدًا.
+    if os.getenv("AUTO_TRADE") == "1" and t.get("source") != "REVERSAL":
         try:
             import auto_trade
             auto_trade.submit(t)
@@ -198,7 +199,7 @@ def format_watch_list(state) -> str:
         lines.append(f"\n• {symbol} ({d.get('zone_type', 'FVG')}) - {kind}\n"
                      f"  المنطقة: {d['fvg_low']:.6g} - {d['fvg_high']:.6g} | الوقف: {d['sl']:.6g}")
     for symbol, w in reversals:
-        lines.append(f"\n• {symbol} - انعكاس بانتظار التأكيد\n"
+        lines.append(f"\n• {symbol} - انعكاس (1H) بانتظار التأكيد\n"
                      f"  إغلاق فوق: {w['level']:.6g} | أدنى قاع: {w['low']:.6g}")
     return "\n".join(lines)
 
@@ -232,7 +233,7 @@ def format_open_trades() -> str:
             state_ar += " | تحقق TP1 ✅"
         lines.append(f"\n• {t['symbol']} - {state_ar}\n"
                      f"  دخول: {t['entry']:.6g} | وقف: {t['sl']:.6g}\n"
-                     f"  TP1: {t['tp1']:.6g} | TP2: {t['tp2']:.6g}")
+                     f"  TP1: {t['tp1']:.6g}" + (f" | TP2: {t['tp2']:.6g}" if t['tp2'] > t['tp1'] else ""))
     return "\n".join(lines)
 
 
@@ -651,105 +652,66 @@ def scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache
             log.warning(f"{symbol}: خطأ أثناء المسح ({e})")
             continue
 
-def scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime, breadth, cache) -> None:
-    """مسار الانعكاس بعد هبوط حاد (reversal.py). يعيد استخدام شموع 15M المجلوبة في المسح بلا طلبات إضافية."""
+def scan_for_reversals(exchange, state, notifier, universe, regime, breadth) -> None:
+    """استراتيجية الانعكاس على 1H (reversal.py). تعمل في كل حالات السوق بلا بوابات منع."""
     if not getattr(Config, "REVERSAL_ENABLED", False):
         return
     watches = state.data.setdefault("reversal_watch", {})
+    for symbol in [s for s, w in watches.items() if w.get("v") != 2]:
+        watches.pop(symbol)          # مراقبة من المنطق القديم
+    busy = {t["symbol"] for t in open_trades() if t.get("source") == "REVERSAL"}
 
-    # 1) شمعة رفض جديدة -> مراقبة فقط (بلا شراء)
-    for symbol in universe:
-        if symbol in watches or state.is_in_cooldown(symbol):
+    for symbol in sorted(set(universe) | set(watches)):
+        if symbol in busy:
             continue
-        df_15m = df_15m_cache.get(symbol)
         try:
-            if df_15m is None:   # يحدث عندما لا يعمل مسح SMC هذه الدورة
-                df_15m = exchange.fetch_ohlcv_df(symbol, "15m", limit=Config.SWEEP_SWING_LOOKBACK + 60)
-                df_15m_cache[symbol] = df_15m
-            det = detect_reversal_candle(df_15m)
-            if not det or state.was_reversal_seen(symbol, det["candle_ts"]):
+            df_1h = exchange.fetch_ohlcv_df(symbol, "1h", limit=Config.REVERSAL_H1_CANDLES)
+            if symbol not in watches:
+                det = detect_reversal_candle(df_1h)
+                if det and not state.was_reversal_seen(symbol, det["candle_ts"]):
+                    watches[symbol] = new_watch(det)
+                    state.mark_reversal_seen(symbol, det["candle_ts"])
+                    log.info(f"{symbol}: 👁 شمعة قاع 1H -> مراقبة حتى الإغلاق فوق {det['level']:.6g}")
                 continue
-            watches[symbol] = new_watch(det)
-            state.mark_reversal_seen(symbol, det["candle_ts"])
-            log.info(f"{symbol}: 👁 شمعة رفض -> مراقبة حتى الإغلاق فوق {det['high']:.6g}")
-        except ExchangeBackoffError:
-            raise
-        except Exception as e:
-            log.warning(f"{symbol}: خطأ في اكتشاف الانعكاس ({e})")
 
-    # 2) العملات المراقبة -> إشارة عند تأكيد الارتداد
-    for symbol in list(watches):
-        if state.is_in_cooldown(symbol):
-            watches.pop(symbol)          # أُرسلت إشارة أخرى على نفس العملة
-            continue
-        df_15m = df_15m_cache.get(symbol)
-        try:
-            if df_15m is None:
-                df_15m = exchange.fetch_ohlcv_df(symbol, "15m", limit=Config.SWEEP_SWING_LOOKBACK + 60)
-                df_15m_cache[symbol] = df_15m
-            status, det = update_watch(watches[symbol], df_15m)
+            before = dict(watches[symbol])
+            status, det = update_watch(watches[symbol], df_1h)
             if status == "expired":
                 watches.pop(symbol)
-                log.info(f"{symbol}: انتهت مهلة مراقبة الانعكاس بلا تأكيد")
+                log.info(f"{symbol}: انتهت مراقبة الانعكاس بلا تأكيد صالح")
             if status != "confirmed":
                 continue
-            limit = getattr(Config, "REVERSAL_MAX_OPEN", 2)
-            if limit and sum(t.get("source") == "REVERSAL" for t in open_trades()) >= limit:
-                log.info(f"{symbol}: تأكيد انعكاس، لكن بلغ حد الصفقات المفتوحة -> تبقى في المراقبة")
-                continue
-            df_4h = get_cached_4h(exchange, symbol, cache)
-            htf = check_htf_bias(df_4h)
-            order_book = exchange.fetch_order_book(symbol)
-            ticker = exchange.fetch_ticker(symbol)
-            aq = check_asset_quality(
-                symbol,
-                quote_volume_24h=ticker.get("quoteVolume") or 0,
-                order_book=order_book,
-                daily_quote_volume_history=None,
-                listing_age_days=exchange.get_listing_age_days(symbol),
-                tick_size=exchange.get_price_tick(symbol),
-            )
-            try:
-                levels = cache.level_cache.ensure(exchange, symbol) if getattr(Config, "KEY_LEVELS_ENABLED", False) else None
-            except ExchangeBackoffError:
-                raise
-            except Exception:
-                levels = None
 
-            signal = build_reversal_signal(symbol, det, regime, breadth, aq, htf, levels)
+            signal = build_reversal_signal(symbol, det, df_1h, regime, breadth)
             log_signal_event(symbol, signal)
             if signal.get("rejected"):
-                watches.pop(symbol, None)
-                log.info(
-                    f"{symbol}: انعكاس مرفوض -> {signal.get('reason')} "
-                    f"{(signal.get('hard_gates') or {}).get('failed')}"
-                )
+                watches.pop(symbol)
+                log.info(f"{symbol}: انعكاس بلا إشارة -> {signal.get('reason')}")
                 continue
 
-            rv = signal["reversal"]
-            log.info(f"{symbol}: 🔄 إشارة انعكاس HIGH RISK -- drop={rv['drop_atr']} ATR vol={rv['volume_ratio']}x")
             msg_id = notifier.send_signal(signal)
-            if msg_id is not None:   # فشل الإرسال لا يستهلك الشمعة ولا يبدأ التهدئة
-                watches.pop(symbol, None)
-                state.mark_signal_sent(symbol, Config.SIGNAL_COOLDOWN_MINUTES)
-                if state.get_pending_setup(symbol):
-                    state.remove_pending_setup(symbol)   # يمنع إشارة شراء ثانية على نفس العملة
-                    notifier.send_text(notifier.signal_chat_id,
-                                       f"ℹ️ {symbol}: أُلغي الـSetup المعلّق، حلّت محله إشارة الانعكاس.")
-                saved = add_trade({
-                    "symbol": symbol,
-                    "source": "REVERSAL",
-                    "setup_type": "REVERSAL_CONFIRM",
-                    "entry": signal["entry"], "sl": signal["sl"],
-                    "tp1": signal["tp1"], "tp2": signal["tp2"], "tp3": signal.get("tp3"),
-                    "message_id": msg_id,
-                    "start_candle_ts": str(df_15m.index[-1]),
-                })
-                if not saved:
-                    notifier.send_text(
-                        notifier.state_chat_id,
-                        f"⚠️ {symbol}: لم تُحفظ الصفقة في Neon -- لن تصل تنبيهات TP/SL لهذه الإشارة.",
-                    )
+            if msg_id is None:
+                watches[symbol] = before     # فشل الإرسال: تُعاد المحاولة في الدورة القادمة
+                continue
+            watches.pop(symbol)
+            # آخر شمعة 15M مغلقة الآن: المتتبع لا يحتسب شموعًا سبقت الإشارة
+            start_ts = pd.Timestamp.now(tz="UTC").tz_localize(None).floor("15min") - pd.Timedelta(minutes=15)
+            saved = add_trade({
+                "symbol": symbol,
+                "source": "REVERSAL",
+                "setup_type": "REVERSAL_RETEST",
+                "entry": signal["entry"], "sl": signal["sl"],
+                "tp1": signal["tp1"], "tp2": signal["tp2"],
+                "entry_is_limit": True,
+                "market_regime": f"{signal['btc_regime_status']}|breadth={signal['breadth_pct']:.1f}",
+                "message_id": msg_id,
+                "start_candle_ts": str(start_ts),
+            })
+            if not saved:
+                notifier.send_text(
+                    notifier.state_chat_id,
+                    f"⚠️ {symbol}: لم تُحفظ الصفقة في Neon -- لن تصل تنبيهات TP/SL لهذه الإشارة.",
+                )
         except ExchangeBackoffError:
             raise
         except Exception as e:
@@ -866,6 +828,7 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
         notifier.update_state(regime, breadth, 0, 0)
         # المحرك الجديد مستقل عن بوابة SMC: يعمل حتى أثناء SHOCK (استراتيجية Capitulation مصمَّمة لما بعد الانهيار)
         run_buy_engine_safely(cache, universe, regime, breadth, df_15m_cache)
+        scan_for_reversals(exchange, state, notifier, universe, regime, breadth)   # تعمل حتى أثناء SHOCK
         return
     if not regime["trend_ok"] or not regime["vol_regime_ok"]:
         log.info("BTC regime غير مقبول -> تخطي البحث عن setups جديدة هذه الدورة.")
@@ -884,13 +847,10 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
       
     if macro_blocked and not Config.ALLOW_HIGH_RISK_MACRO_SIGNALS:
         log.info("بيئة السوق غير مقبولة (BTC/Breadth) -> لا setups جديدة هذه الدورة.")
-        if getattr(Config, "REVERSAL_ALLOW_BAD_MACRO", False):
-            scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime, breadth, cache)
     else:
         if macro_blocked:
             log.info("بيئة السوق معاكسة -- يستمر المسح وستُصنَّف الإشارات HIGH RISK.")
         scan_for_new_setups(exchange, state, notifier, universe, df_15m_cache, cache)
-        scan_for_reversals(exchange, state, notifier, universe, df_15m_cache, regime, breadth, cache)
       
     # تحديث الحالة المخزنة للرد على الأوامر
     pending_count = len(state.data.get("pending_setups", {}))
@@ -900,6 +860,9 @@ def scan_cycle(exchange, state, notifier, cache: RuntimeCache) -> None:
 
     # 4) محرك Spot Buy المستقل: يعمل دائمًا بالتوازي (حتى لو لم تظهر أي إشارة SMC أو كانت بوابة SMC مغلقة)
     run_buy_engine_safely(cache, universe, regime, breadth, df_15m_cache)
+
+    # 5) الانعكاس أخيرًا: طلباته أو حظرها لا يؤخر SMC ولا المحرك الجديد. بلا بوابات سوق.
+    scan_for_reversals(exchange, state, notifier, universe, regime, breadth)
 
 
 def _maybe_send_cycle_summary(state, notifier, cache: RuntimeCache) -> None:
