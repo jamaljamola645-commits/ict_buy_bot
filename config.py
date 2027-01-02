@@ -54,7 +54,7 @@ class Config:
     SHOCK_RANGE_LOOKBACK = 48        # آخر 48 شمعة 1H لحساب median range
     SHOCK_VOL_LOOKBACK = 48
     SHOCK_VOL_ZSCORE_MIN = 2.0
-    SHOCK_DOWN_DISPLACEMENT_ATR_MULT = 1.0   # شمعة هابطة كبيرة (نفس معيار الـdisplacement لكن هبوطي)
+    SHOCK_DOWN_DISPLACEMENT_ATR_MULT = 0.6   # شمعة هابطة كبيرة (نفس معيار الـdisplacement لكن هبوطي)
     SHOCK_BREADTH_DROP_PP = 10.0     # هبوط breadth بأكثر من 10 نقطة مئوية خلال نافذة قصيرة = تدهور
     SHOCK_BREADTH_LOOKBACK_MINUTES = 60   # يُقاس الهبوط من أعلى Breadth خلال هذه النافذة
 
@@ -68,8 +68,6 @@ class Config:
     # True = فشل هيكل 4H الخاص بالعملة (htf_bullish_structure) لا يلغي الإشارة، بل تُوسَم HIGH RISK
     # (htf_counter_trend). False = يعود السلوك القديم (بوابة إلزامية).
     ALLOW_COUNTER_HTF_SIGNALS = True
-    # للاختبار: فشل asset_liquid_enough لا يلغي الإشارة بل تُوسَم HIGH RISK (القائمة السوداء تبقى حاجزة)
-    ALLOW_ILLIQUID_SIGNALS = True
     ALLOW_RECOVERY_MODE = True          # وضع التعافي: يرفع حجب اتجاه BTC البطيء بعد تصحيح حاد إذا استقر السوق
     RECOVERY_MIN_BREADTH_PCT = 55.0     # حد أدنى لاتساع السوق في وضع التعافي
     RECOVERY_BREADTH_REBOUND_PP = 10.0  # ارتداد الـBreadth (نقطة مئوية) عن أدنى قيمة خلال النافذة -- فرضية من سجل 48 ساعة
@@ -77,7 +75,7 @@ class Config:
     # ------------------------------------------------------------------
     # 2) Asset Quality
     # ------------------------------------------------------------------
-    MIN_QUOTE_VOLUME_24H = 500_000     # $500K
+    MIN_QUOTE_VOLUME_24H = 5_000_000     # $10M
     MAX_SPREAD_PCT = 0.10                 # %
     # العملات الرخيصة (سعرها ~0.001): tick واحد وحده قد يساوي ~0.10% فيُرفض السبريد الأدنى الممكن.
     # يُقبل السبريد إن كان tick واحدًا فقط (tick size الحقيقي من Binance) وبشرط ألا يتجاوز هذا الحد.
@@ -86,6 +84,32 @@ class Config:
     MAX_EXECUTION_IMPACT_PCT = 0.15       # % (حسب حجم الصفقة المخطط)
     PLANNED_TRADE_USDT = float(os.getenv("PLANNED_TRADE_USDT", "200"))
     BLACKLIST = set()                     # عملات محظورة يدويًا
+
+    # ------------------------------------------------------------------
+    # الأسهم/الصناديق المرمّزة (SOXLB وTQQQB وCOINB...): مستبعدة نهائيًا من الفحص والإشارات والصفقات
+    # (التركيز على العملات الرقمية فقط). تُطبَّق على universe SMC ومحرك Spot Buy معًا.
+    # ------------------------------------------------------------------
+    EXCLUDE_TOKENIZED_STOCKS = True
+    TOKENIZED_STOCK_BASES = {             # قائمة صريحة (أضف إليها أي رمز جديد)
+        "ANTB", "CRCLB", "MSTRB", "NVDAB", "SNDKB", "SOXLB", "SPCXB", "NBISB", "INTCB",
+        "EWYB", "COINB", "TQQQB", "BMNRB", "USARB", "BNCB",
+    }
+    # قاعدة احتياطية للإدراجات الجديدة: أصل ينتهي بـB وطوله 4 أحرف فأكثر يُعدّ سهمًا مرمّزًا،
+    # ما لم يكن في TOKENIZED_SUFFIX_ALLOW (عملات رقمية حقيقية تنتهي بـB مثل SHIB).
+    TOKENIZED_SUFFIX_HEURISTIC = True
+    TOKENIZED_SUFFIX_ALLOW = {"SHIB"}
+
+    @staticmethod
+    def is_tokenized_stock(symbol_or_base: str) -> bool:
+        """True إن كان الرمز (مثل 'SOXLB/USDT' أو 'SOXLB') سهمًا/صندوقًا مرمّزًا ويجب استبعاده."""
+        if not getattr(Config, "EXCLUDE_TOKENIZED_STOCKS", False) or not symbol_or_base:
+            return False
+        base = str(symbol_or_base).split("/")[0].upper()
+        if base in Config.TOKENIZED_SUFFIX_ALLOW:
+            return False
+        if base in Config.TOKENIZED_STOCK_BASES:
+            return True
+        return bool(Config.TOKENIZED_SUFFIX_HEURISTIC and len(base) >= 4 and base.endswith("B"))
     MIN_LISTING_AGE_DAYS = 30             # لتجنب "newly listed"
     ASSET_VOLUME_HISTORY_DAYS = 30        # لحساب percentile الحجم اليومي
 
@@ -224,13 +248,6 @@ class Config:
     # 11) Profit Target / Net RR
     # ------------------------------------------------------------------
     OPPOSING_LIQUIDITY_LOOKBACK = 80   # عدد الشموع (4H) للبحث عن أقرب مقاومة/سيولة معاكسة
-    H1_SWING_LOOKBACK = 120      # عدد شموع الساعة للبحث عن القاع/القمة
-    H1_SL_BUFFER_ATR = 0.30      # هامش الوقف تحت القاع (مضاعف ATR الساعة)
-    H1_MIN_SL_PCT = 2.0         # القاع الأقرب من هذا يُتجاوز إلى الذي بعده
-    H1_TP1_MIN_R = 1.0           # TP1: أقرب قمة تعطي هذا المضاعف على الأقل
-    H1_TP2_MIN_R = 2.0           # TP2: القمة التالية التي تعطي هذا المضاعف على الأقل
-    H1_TP_BUFFER_ATR = 0.30
-    SIZE_REF_SL_PCT = 100.0        # وقف أوسع من هذا = حجم صفقة أصغر (التنفيذ الآلي)
     TAKER_FEE_PCT = 0.10               # % لكل جهة (رسوم Binance الافتراضية بدون خصومات)
     ESTIMATED_SLIPPAGE_PCT = 0.05      # % تقديري إضافي بخلاف الـspread/impact المحسوبين فعليًا
     MIN_NET_RR = 1.20
@@ -241,8 +258,8 @@ class Config:
     # False = اتساع السوق الضعيف/المتوسط لا يرفض الإشارة: تُقبل بوسم HIGH RISK (breadth_weak) ويبقى تقييمها
     # معتمدًا على الشروط الأساسية (SCORE_INVALID_MAX وEV وبقية البوابات). True = تُفعَّل حدود النتيجة أدناه.
     ENFORCE_BREADTH_SCORE_GATE = False
-    BREADTH_MEDIUM_MIN_SCORE = 50   # عند Breadth متوسط يكفي Score >= 70 بدل 80
-    BREADTH_WEAK_MIN_SCORE = 50     # عند Breadth ضعيف (< BREADTH_WEAK_MIN) يُشترط Score >= 75
+    BREADTH_MEDIUM_MIN_SCORE = 70   # عند Breadth متوسط يكفي Score >= 70 بدل 80
+    BREADTH_WEAK_MIN_SCORE = 75     # عند Breadth ضعيف (< BREADTH_WEAK_MIN) يُشترط Score >= 75
     # === منطق الأهداف/الوقف الموحّد لكل مناطق الدخول ===
     USE_FIB_TARGETS = True                                  # False = الرجوع للمنطق القديم (1R + سيولة 4H، بلا TP3)
     FIB_TARGETS_ZONES = {"FVG", "OB", "BREAKER", "OTE"}     # اجعلها {"OTE"} لحصرها في OTE فقط
@@ -272,7 +289,6 @@ class Config:
     TP1_CLOSE_PCT = 35.0               # إغلاق 30-40%، القيمة الوسطى افتراضيًا
     # خيارات BE: "IMMEDIATE" (فور TP1) / "STRUCTURE_CONFIRM" (غير مُنفّذ بعد،
     # يتطلب منطق تأكيد بنية إضافي) / "NONE" (بدون نقل SL)
-    BREAKEVEN_OFFSET_PCT = 0.25   # بعد TP1 ينتقل الوقف إلى الدخول + هذه النسبة (تغطية الرسوم)
     BREAKEVEN_MODE = "IMMEDIATE"
 
     # ------------------------------------------------------------------
@@ -292,7 +308,9 @@ class Config:
     }
     ZONE_TYPE_BASE_QUALITY = {"FVG": 0.70, "OB": 0.65, "BREAKER": 0.60, "OTE": 0.50}   # initial hypothesis
     ZONE_SIZE_BONUS_MAX = 0.30   # مكافأة الحجم القصوى فوق القاعدة (لغير OTE)
-    SCORE_INVALID_MAX = 50      # تُقبل إشارات SMC بتقييم 50 فأكثر (للاختبار)
+    # الحد الأدنى لتقييم إشارات SMC فقط (محرك Spot Buy له تقييمه الخاص ولا يتأثر). أقل منه تُرفض الإشارة.
+    SMC_MIN_SCORE = 70
+    SCORE_INVALID_MAX = 55
     SCORE_WEAK_MAX = 70
     SCORE_MODERATE_MAX = 80
     SCORE_STRONG_MAX = 90
@@ -306,7 +324,7 @@ class Config:
     SECONDARY_WATCH_ENABLED = True
     SECONDARY_WATCH_EXPIRY_CANDLES = 48   # initial hypothesis -- نافذة إضافية (~12 ساعة على 15m) بعد انتهاء SETUP_EXPIRY_CANDLES قبل الحذف النهائي
     # عملات مستقرة/مربوطة بعملات ورقية: تُستبعد من universe (تُشوّه الـBreadth ولا معنى لتحليل Sweep عليها)
-    EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "TUSD", "USDP", "DAI", "USDE", "USD1", "RLUSD", "EUR", "AEUR", "WBTC"}
+    EXCLUDED_BASE_ASSETS = {"USDC", "FDUSD", "TUSD", "USDP", "DAI", "USDE", "USD1", "RLUSD", "EUR", "AEUR"}
     VOL_LOW_IS_HARD_GATE = False   # False: التقلب المنخفض لا يمنع البحث (يُعاقَب في الـScore فقط)
     CONFIRM_REQUIRE_BULLISH_CANDLE = True   # شمعة التأكيد يجب أن تكون خضراء (close > open)
     MAX_CHASE_ATR = 0.30                    # أقصى ابتعاد لإغلاق التأكيد فوق الحد العلوي للمنطقة (بوحدة ATR)
@@ -343,22 +361,22 @@ class Config:
     SL_BREACH_MAX_DEPTH_ATR = 1.5           # أقصى عمق تحت الستوب القديم (بالـATR)، أعمق = انهيار -> إلغاء
     SL_BREACH_MAX_RISK_MULT = 2.0           # أقصى توسّع للمخاطرة بعد نقل الستوب
     SL_BREACH_REQUIRE_VOLUME_RECLAIM = True # بعد الاختراق: استعادة بحجم فقط
-    # === الانعكاس: كسر ثم إعادة اختبار شمعة القاع على فريم الساعة (اختبارية، بلا بوابات منع) ===
+    # === المرحلة 3: الانعكاس بعد هبوط حاد (HIGH RISK) -- فرضيات مبدئية تحتاج معايرة ===
     REVERSAL_ENABLED = True
-    REVERSAL_H1_CANDLES = 200
-    REVERSAL_DROP_LOOKBACK = 48            # نافذة الهبوط بشموع الساعة
-    REVERSAL_MIN_DROP_PCT = 5.0            # من أعلى قمة بالنافذة حتى قاع شمعة القاع
+    REVERSAL_DROP_LOOKBACK = 32            # نافذة الهبوط: 32 شمعة 15M = 8 ساعات
+    REVERSAL_MIN_DROP_ATR = 6.0            # من أعلى قمة بالنافذة حتى قاع الذيل
+    REVERSAL_MIN_PRIOR_DROP_ATR = 3.0      # الهبوط يجب أن يسبق شمعة الرفض
     REVERSAL_LOCAL_LOW_CANDLES = 8
-    REVERSAL_MIN_BODY_ATR = 0.8            # جسم شمعة القاع الحمراء بالـATR
+    REVERSAL_MIN_WICK_RATIO = 0.50
+    REVERSAL_MIN_WICK_ATR = 1.0
+    REVERSAL_MIN_CLOSE_POSITION = 0.50
     REVERSAL_VOLUME_LOOKBACK = 96
-    REVERSAL_MIN_VOLUME_RATIO = 1.5        # حجم شمعة القاع / وسيط الحجم
-    REVERSAL_CONFIRM_MAX_CANDLES = 12      # مهلة التأكيد: 12 ساعة
-    REVERSAL_CONFIRM_MIN_BODY_RATIO = 0.5  # جسم شمعة التأكيد من مداها
-    REVERSAL_CONFIRM_MIN_VOLUME_RATIO = 1.2
+    REVERSAL_MIN_VOLUME_RATIO = 2.0
     REVERSAL_SL_BUFFER_ATR = 0.30
-    REVERSAL_TARGET_MARGIN_PCT = 0.2       # الهدف أسفل القمة بهذا الهامش
-    REVERSAL_MIN_TARGET_PCT = 0.5          # تُتجاهل القمم الأقرب من هذا
-    REVERSAL_MAX_TARGET_PCT = 3.0
+    REVERSAL_MAX_RISK_PCT = 5.0            # أقصى مخاطرة (نسبة الدخول-الوقف من الدخول)
+    REVERSAL_TP1_RETR = 0.382
+    REVERSAL_TP2_RETR = 0.50
+    REVERSAL_TP3_RETR = 0.618
     BEARISH_OK_IF_CLOSE_ABOVE_ZONE = True    # شمعة حمراء تُقبل إن لمست المنطقة وأغلقت فوق حدها العلوي كاملًا
     CHASE_BLOCKS_CONFIRMATION = False        # False: ابتعاد السعر لا يحجب التأكيد (الإشارة تحمل سعر دخول Limit)
     SIGNAL_ENTRY_ZONE_RATIO = 0.75           # سعر الدخول في الإشارة: 75% من عرض المنطقة (0.5 = المنتصف، 1.0 = السقف)
@@ -381,12 +399,10 @@ class BuyConfig:
     # ---------------- رأس المال والمخاطرة (إعدادات أولية) ----------------
     CAPITAL_USDT = float(os.getenv("BUY_CAPITAL_USDT", "500"))
     RISK_PER_TRADE_PCT = 0.5            # 0.5% = 2.5 USDT على 500
-    # للاختبار على الديمو: 0 = بلا حد (القيم الأصلية: 1.0 و2.5 و2 و3)
-    MAX_DAILY_LOSS_PCT = 0
-    MAX_WEEKLY_LOSS_PCT = 0
-    MAX_OPEN_TRADES = 0
-    MAX_SIGNALS_PER_DAY = 0
-    UNLIMITED_CASH = True               # لا تُخصم الصفقات المفتوحة من رأس المال
+    MAX_DAILY_LOSS_PCT = 1.0            # 5 USDT
+    MAX_WEEKLY_LOSS_PCT = 2.5           # 12.5 USDT
+    MAX_OPEN_TRADES = 2
+    MAX_SIGNALS_PER_DAY = 3
     MIN_CASH_RESERVE_PCT = 30.0         # جزء من الرصيد يبقى نقدًا ولا يدخل في أي صفقة
     MAX_POSITION_PCT = 40.0             # سقف قيمة المركز الواحد كنسبة من رأس المال
     MIN_NOTIONAL_USDT = 10.0            # أقل قيمة أمر عملية (تقديري، يُراجع مع قيود Binance الفعلية للرمز)
@@ -407,8 +423,6 @@ class BuyConfig:
     GRADE_A_MIN = 80
     GRADE_B_MIN = 70                    # الحد الأدنى للإرسال (قابل للضبط)
     MIN_SCORE = GRADE_B_MIN
-    # وضع الاختبار: إرسال كل الإعدادات مهما كان تقييمها (ما دون الحد يوسم C). false = السلوك السابق.
-    SEND_ALL_SCORES = os.getenv("BUY_SEND_ALL_SCORES", "true").strip().lower() in ("1", "true", "yes", "on")
     SCORE_WEIGHTS = {
         # كل مجموع = 100. المفاتيح: regime, structure, momentum, volume, rel_strength, zone, liquidity
         "CAPITULATION_REVERSAL": {"regime": 10, "structure": 25, "momentum": 15, "volume": 20, "rel_strength": 5,  "zone": 15, "liquidity": 10},
