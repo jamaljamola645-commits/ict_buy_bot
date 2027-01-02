@@ -21,7 +21,6 @@ exchange_client.py
 
 from __future__ import annotations
 import logging
-import re
 import time
 import pandas as pd
 import ccxt
@@ -74,8 +73,6 @@ class ExchangeClient:
         self._banned_until = 0.0
         self._listing_age_cache: dict[str, float | None] = {}
         self._last_tickers: dict = {}
-        self._ohlcv_cache: dict = {}      # (symbol, tf, limit) -> (df, open_ms لآخر شمعة مغلقة)
-        self._weight_logged_at = 0.0
         self._backoff_seconds = getattr(
             Config, "RATE_LIMIT_BACKOFF_SECONDS", DEFAULT_RATE_LIMIT_BACKOFF_SECONDS
         )
@@ -89,30 +86,11 @@ class ExchangeClient:
             raise ExchangeBackoffError(remaining)
 
     def _register_ban(self, error: Exception) -> None:
-        until = time.time() + self._backoff_seconds
-        m = re.search(r"banned until (\d{13})", str(error))
-        if m:   # ننتظر حتى نهاية الحظر الفعلية التي أعلنتها Binance
-            until = max(until, int(m.group(1)) / 1000 + 5)
-        self._banned_until = until
+        self._banned_until = time.time() + self._backoff_seconds
         log.error(
-            f"🚫 تم رصد حظر/تقييد من Binance ({error}) -- وزن الدقيقة: {self._used_weight()} -- "
-            f"إيقاف كل الطلبات لمدة {until - time.time():.0f} ثانية."
+            f"🚫 تم رصد حظر/تقييد من Binance ({error}) -- "
+            f"إيقاف كل الطلبات لمدة {self._backoff_seconds} ثانية لتفادي تمديد الحظر."
         )
-
-    def _used_weight(self):
-        """وزن الطلبات المستهلك على هذا الـIP في الدقيقة الحالية كما تعلنه Binance (None إن لم يُعرف)."""
-        headers = getattr(self.exchange, "last_response_headers", None) or {}
-        for k, v in headers.items():
-            if k.lower() == "x-mbx-used-weight-1m":
-                return int(v)
-        return None
-
-    def _log_weight(self) -> None:
-        w = self._used_weight()
-        now = time.time()
-        if w is not None and (now - self._weight_logged_at > 300 or (w > 3000 and now - self._weight_logged_at > 20)):
-            self._weight_logged_at = now
-            log.info(f"⚖️ وزن Binance المستهلك على هذا الـIP: {w}/6000 في الدقيقة")
 
     def _request(self, fn, *args, **kwargs):
         """
@@ -122,9 +100,7 @@ class ExchangeClient:
         """
         self._check_ban()
         try:
-            result = fn(*args, **kwargs)
-            self._log_weight()
-            return result
+            return fn(*args, **kwargs)
         except (ccxt.DDoSProtection, ccxt.RateLimitExceeded, ccxt.ExchangeNotAvailable) as e:
             self._register_ban(e)
             raise
@@ -157,12 +133,6 @@ class ExchangeClient:
         حجم البيانات الذي تعتمد عليه بقية الحسابات (EMA/ATR/نوافذ البحث) بغض
         النظر عن توقيت لحظة الطلب.
         """
-        # لا طلب جديد ما دامت لم تُغلق شمعة جديدة منذ آخر جلب
-        key = (symbol, timeframe, limit)
-        cached = self._ohlcv_cache.get(key)
-        if cached and self.exchange.milliseconds() < cached[1] + 2 * self.exchange.parse_timeframe(timeframe) * 1000:
-            return cached[0].copy()
-
         raw = self._request(self.exchange.fetch_ohlcv, symbol, timeframe=timeframe, limit=limit + 1)
 
         if raw:
@@ -177,10 +147,7 @@ class ExchangeClient:
         df = pd.DataFrame(raw, columns=["timestamp", "open", "high", "low", "close", "volume"])
         df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
         df = df.set_index("timestamp")
-        if raw:
-            self._ohlcv_cache[key] = (df.copy(), raw[-1][0])
         return df
-
     def get_last_price(self, symbol: str) -> float | None:
         """آخر سعر من آخر fetch_tickers (بلا أي طلب شبكة إضافي)."""
         t = self._last_tickers.get(symbol) or {}
@@ -230,6 +197,8 @@ class ExchangeClient:
             excluded = getattr(Config, "EXCLUDED_BASE_ASSETS", set())
             if market.get("base") in excluded:
                 continue
+            if Config.is_tokenized_stock(market.get("base") or ""):
+                continue   # أسهم/صناديق مرمّزة: خارج الفحص نهائيًا (Config.EXCLUDE_TOKENIZED_STOCKS)
               
             if not market.get("active", True):
                 continue
